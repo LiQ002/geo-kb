@@ -144,6 +144,17 @@ npm run dev
 
 在管理后台上传文件，系统自动解析、向量化、入库。
 
+## 📸 项目场景
+
+### 产品报价
+![产品报价](docs/screenshots/01-pricing.png)
+
+### 行业准入
+![行业准入](docs/screenshots/02-industry-access.png)
+
+### 管理后台
+![管理后台](docs/screenshots/03-admin-dashboard.png)
+
 ## 📖 核心功能
 
 ### AI 智能问答
