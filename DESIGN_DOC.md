@@ -1,8 +1,9 @@
 # GEO 知识库系统 — 项目开发与设计文档
 
-> 版本：v2.2.0  
+> 版本：v2.3.0  
 > 更新日期：2026-07-21  
-> 作者：开发团队
+> 作者：开发团队  
+> 仓库：https://github.com/LiQ002/geo-kb
 
 ---
 
@@ -36,10 +37,18 @@ GEO 知识库系统是一个面向 GEO（生成式引擎优化）业务的智能
 | 能力 | 说明 |
 |------|------|
 | 多格式文档上传 | 支持 Excel / PDF / Word / PPT / Markdown / TXT / 图片 |
+| PDF/PPT 仅预览 | PDF/PPT 不上传向量化切分，仅存文件供原生预览 |
+| 原生文档预览 | 全屏 iframe 渲染原始文件，零格式丢失，自适应页面 |
+| 双模式切换 | 自动排版模式（blocks）↔ 原生预览模式（iframe），一键切换 |
 | 结构化解析 | 统一 blocks 结构，保留合并单元格、超链接、样式 |
 | 富文本预览编辑 | Excel 单元格编辑 + 行增删复制 + 写回文件 |
 | 向量检索 | bge-large-zh-v1.5 embedding + ChromaDB 向量库 |
 | AI 智能问答 | 通过 LLM API（通义千问/DeepSeek/豆包等）生成回答 |
+| LLM 布局决策 | 首次上传调 LLM 选模板，结果写 MD5 缓存，降级切规则引擎 |
+| 降级保障 | LLM 未配置/额度耗尽/超时 → 自动切纯代码规则引擎，5分钟冷却 |
+| 特征统计引擎 | 统计 blocks 特征，规则匹配 7 种排版模板 |
+| 内嵌图片提取 | Excel/DOCX/PDF/PPTX 提取图片存 data/images/，前端缩略图展示 |
+| 扫描件检测 | PDF 无文字层时自动标记，前端醒目提示 |
 | 元标记保留 | 超链接和图片以 [URL:][IMAGE:] 标记入库，AI 回答中可还原 |
 | MD5 缓存 | 同一文件只解析一次，避免重复计算 |
 | 向量管理 | 分模块查看分块、孤立向量检测清理 |
@@ -136,11 +145,12 @@ backend_app/
 ├── config.py            # 配置：模块定义、路径、LLM 提供商
 ├── models.py            # 数据模型：Chunk, SearchResult
 ├── document_parser.py   # 文档解析器（Excel/PDF/Word/PPT/TXT/Image）
-├── blocks_converter.py  # 统一 blocks 转换器 + 特征统计 + 模板匹配
+├── blocks_converter.py  # 统一 blocks 转换器 + 特征统计 + 规则/LLM模板匹配
+├── image_extractor.py   # 内嵌图片提取器（Excel/DOCX/PDF/PPTX）
 ├── vector_store.py      # ChromaDB 向量存储与检索
-├── rag_engine.py        # RAG 引擎：检索 + LLM 生成
+├── rag_engine.py        # RAG 引擎：检索 + LLM 生成 + 降级保障 + 冷却窗口
 └── routers/
-    ├── admin.py         # 管理接口：上传/预览/编辑/向量管理/LLM配置
+    ├── admin.py         # 管理接口：上传/预览/编辑/向量/LLM/图片/原始文件
     └── search.py        # 搜索接口：ragChat
 ```
 
@@ -153,7 +163,10 @@ src/
 ├── components/
 │   ├── BlocksRenderer.tsx      # 统一 blocks 渲染引擎
 │   ├── MetaTagRenderer.tsx     # AI回答元标记渲染器
-│   └── ModuleBrowseView.tsx    # 模块默认浏览视图
+│   ├── ModuleBrowseView.tsx    # 模块文档列表（点击进入详情页）
+│   ├── DocDetailPage.tsx       # 文档全屏详情页（iframe 原生预览）
+│   ├── NativePreview.tsx       # 原生预览组件（PDF/图片/Office降级提示）
+│   └── GenericDocViewer.tsx    # 通用文档预览器
 └── pages/
     ├── IndustryPage.tsx        # 行业准入（结构化表格）
     ├── PricingPage.tsx         # 产品报价（9版本矩阵 + 定制版流程）
@@ -162,6 +175,7 @@ src/
     ├── ScriptsPage.tsx         # 销售话术（对话流 + 追问）
     ├── CasesPage.tsx           # 成功案例
     ├── MarketingPage.tsx       # 外宣素材
+    ├── DocsPage.tsx            # 外宣素材入口页
     └── AdminPage.tsx           # 管理后台
 ```
 
@@ -177,14 +191,19 @@ src/
     ▼
 后端接收 → 保存到 uploads/ → 计算 MD5
     │
-    ▼
-document_parser.parse() → 提取纯文本 + [URL:][IMAGE:] 元标记
+    ├─ PDF/PPT/PPTX → 仅保存文件，跳过解析和向量化 (preview_only=true)
+    │   └─ 返回 {doc_id, chunks:0, vectorized:0, preview_only:true}
     │
-    ▼
-vector_store.add_chunks() → bge embedding → ChromaDB 存储
-    │
-    ▼
-返回 {doc_id, chunks, vectorized}
+    └─ 其他格式（Excel/Word/TXT/MD/图片）
+        │
+        ▼
+    document_parser.parse() → 提取纯文本 + [URL:][IMAGE:] 元标记
+        │
+        ▼
+    vector_store.add_chunks() → bge embedding → ChromaDB 存储
+        │
+        ▼
+    返回 {doc_id, chunks, vectorized}
 ```
 
 ### 5.2 预览流程
@@ -255,20 +274,63 @@ interface TableCell {
 
 ### 6.3 特征统计与模板匹配
 
-```python
-# blocks_converter.py
-def get_blocks_stats(blocks) -> dict:
-    # 统计 heading/paragraph/table/image/list 数量
-    return {"heading1_count": 1, "table_count": 2, "max_table_rows": 275, ...}
+系统提供两级模板决策：
 
-def auto_select_template(blocks, file_type) -> str:
-    # 纯代码规则引擎（无 AI 依赖）
-    # 1. PPT → brief
-    # 2. 图片 ≥3 → gallery
-    # 3. 表格 ≥2 或单表 >15行 → report
-    # 4. 大量文字 → article
-    # 5. 纯文本 → simple
+**规则引擎** (`auto_select_template`)：
+```python
+# 纯代码规则，零 AI 依赖，零延迟
+# 1. PPT → brief (分页简报)
+# 2. scanned_pdf → brief (扫描件，仅原图)
+# 3. 图片 ≥3 → gallery (图库)
+# 4. 图片 ≥1 → brief
+# 5. 表格 ≥2 或单表 >15行 → report (数据报表)
+# 6. heading ≥3 且段落 ≥4 → article (长文阅读)
+# 7. 纯文本 → simple
 ```
+
+**LLM 决策** (`llm_select_template`)：
+```python
+# 首次解析时调一次 LLM API，传入 blocks_stats + 内容摘要
+# LLM 从可用模板集合中选择最佳匹配
+# 结果写入 MD5 缓存，同文件不重复调用
+#
+# 降级场景（不调用 LLM）：
+# - LLM 未配置 API Key
+# - LLM 处于冷却窗口（额度耗尽/连续失败）
+# - LLM 输出无法解析
+# → 自动降级到 auto_select_template 规则引擎
+```
+
+### 6.4 Block 新字段（v2.3）
+
+```typescript
+// image block 新增字段
+{ type: "image", src?: string }          // 提取后的图片 URL
+
+// table block 新增字段  
+{ type: "table", image_srcs?: string[] } // Excel 工作表内嵌图片 URL 列表
+
+// 特征统计新增字段
+blocks_stats: {
+  extracted_image_count: number,  // 实际提取出的图片数
+  hyperlink_count: number,        // 超链接数
+  scanned_pdf: boolean,           // 是否扫描版 PDF
+  max_paragraph_length: number,   // 最长段落字数
+  total_text_length: number,      // 总文本字数
+  ...
+}
+```
+
+### 6.5 模板集
+
+| 模板 | 标识 | 适用场景 |
+|------|------|---------|
+| 数据报表 | report | 多表格、大表格、结构对比 |
+| 图库 | gallery | 图片为主（≥3张） |
+| 分页简报 | brief | PPT、扫描件、少量图片 |
+| 长文阅读 | article | 多标题层级、大量段落 |
+| 极简 | simple | 纯文本、短内容 |
+| FAQ | qa | 问答格式（待实现） |
 
 ---
 
@@ -296,10 +358,25 @@ LLM prompt 指示保留标记，前端用 MetaTagRenderer 组件把标记渲染�
 
 ### 7.3 降级模式
 
-未配置 LLM API Key 时，系统自动降级为「原始检索模式」：
+系统提供三级降级保障：
+
+**级别 1：LLM 未配置**
 - 向量检索正常工作
 - 不调用 LLM，直接返回原始检索结果（带分数和来源）
 - 前端提示「未配置 API Key」
+
+**级别 2：LLM 额度耗尽 / 连续失败**
+- `rag_engine` 记录连续失败计数 (`consecutive_failures`)
+- 关键词检测（429 rate limit / quota / 余额 / timeout）
+  - 命中 → 立即进入冷却窗口
+  - 连续失败 ≥3 次 → 冷却窗口（默认 5 分钟）
+- 冷却期间 `_is_in_cooldown()` 返回 True → 走纯代码规则引擎
+- `get_status()` 暴露 `in_cooldown`、`consecutive_failures`、`cooldown_remaining` 字段
+- AdminPage LLM 状态卡片显示「降级中」+ 剩余冷却时间倒计时
+
+**级别 3：LLM 布局决策降级**
+- `llm_select_template` 调用失败 → 自动降级到 `auto_select_template` 规则引擎
+- 不影响文档解析和前端展示
 
 ---
 
@@ -362,8 +439,10 @@ LLM prompt 指示保留标记，前端用 MetaTagRenderer 组件把标记渲染�
 | GET | /api/admin/vectors/{module} | 模块向量分块列表 |
 | GET | /api/admin/vectors/orphaned | 孤立向量检测 |
 | DELETE | /api/admin/vectors/orphaned | 清理孤立向量 |
-| GET | /api/admin/modules/{module}/documents | 模块文档列表 |
-| GET | /api/admin/status | 系统状态 |
+| GET | /api/admin/modules/{module}/documents | 模块文档列表（含 preview_only 标记） |
+| GET | /api/admin/documents/{id}/file | 下载/预览原始文件（Raw FileResponse） |
+| GET | /api/admin/images/{doc_id}/{filename} | 提取的内嵌图片静态服务 |
+| GET | /api/admin/status | 系统状态（含 LLM 降级状态） |
 | GET/PUT | /api/admin/llm-config | LLM 配置 |
 | POST | /api/admin/llm-config/test | 测试 LLM 连接 |
 
@@ -376,20 +455,26 @@ LLM prompt 指示保留标记，前端用 MetaTagRenderer 组件把标记渲染�
     "filename": "行业准入表.xlsx",
     "type": "excel",
     "editable": true,
+    "preview_only": false,
     "file_md5": "43f2e4a1ec513e80...",
-    "sheets": [...],           // 原始 Excel 数据（向后兼容）
-    "pages": [...],            // PDF/Word/PPT 数据（向后兼容）
-    "text": "",                // TXT/MD 数据（向后兼容）
-    "blocks": [                // 统一 blocks 结构
-      {"type": "heading2", "text": "V1.0"},
-      {"type": "table", "data": [[...]], "row_count": 275, "editable": true}
-    ],
-    "blocks_stats": {          // 特征统计
+    "sheets": [...],
+    "pages": [...],
+    "text": "",
+    "blocks": [...],
+    "blocks_stats": {
       "heading2_count": 2,
       "table_count": 2,
-      "max_table_rows": 275
+      "max_table_rows": 275,
+      "extracted_image_count": 0,
+      "hyperlink_count": 12,
+      "scanned_pdf": false,
+      "max_paragraph_length": 580,
+      "total_text_length": 15420
     },
-    "suggested_template": "report"
+    "suggested_template": "report",
+    "template_source": "llm",
+    "extracted_images": [],
+    "scanned_pdf": false
   }
 }
 ```
@@ -400,28 +485,33 @@ LLM prompt 指示保留标记，前端用 MetaTagRenderer 组件把标记渲染�
 
 ### 10.1 模块页面
 
-| 页面 | 布局 | 特色 |
-|------|------|------|
-| 行业准入 | 分类树 + 搜索 + 筛选 + 结构化表格 | 准入状态颜色区分（绿/红/黄） |
-| 产品报价 | 版本卡片 + 功能对比矩阵 + 多文档Tab | 9版本×30项目对比，可勾选对比 |
-| 产品介绍 | 模块浏览 + AI 问答 | 默认浏览已上传资料 |
-| 服务流程 | 模块浏览 + AI 问答 | 步骤卡片展示 |
-| 销售话术 | 对话流 + 追问 + 历史记录 | 场景快捷按钮 |
-| 成功案例 | 模块浏览 + AI 问答 | 客户案例卡片 |
-| 外宣素材 | 模块浏览 + AI 问答 | 素材类型分组 |
+| 页面 | 文档列表 | 详情页 | 特色 |
+|------|---------|--------|------|
+| 行业准入 | 卡片网格 + 格式标签 + 文件大小 | 全屏 iframe 原生预览 | 准入状态颜色区分 |
+| 产品报价 | 卡片网格 + 格式标签 | 全屏 iframe 原生预览 | 9版本×30项目对比矩阵 |
+| 产品介绍 | 卡片网格 + 格式标签 | 全屏 iframe 原生预览 | 原生格式零丢失 |
+| 服务流程 | 卡片网格 + 格式标签 | 全屏 iframe 原生预览 | 步骤卡片展示 |
+| 销售话术 | 卡片网格 + 格式标签 | 全屏 iframe 原生预览 | 场景快捷按钮 |
+| 成功案例 | 卡片网格 + 格式标签 | 全屏 iframe 原生预览 | 客户案例卡片 |
+| 外宣素材 | 卡片网格 + 格式标签 | 全屏 iframe 原生预览 | 素材类型分组 |
+
+> **交互设计**：点击文档卡片 → 进入全屏详情页（DocDetailPage），不弹窗。顶部工具栏：返回按钮 + 文件名 + 下载按钮 + 双模式切换（自动排版/原生预览）。内容区：iframe 100%自适应渲染原始文件。
 
 ### 10.2 管理后台
 
 三个 Tab：
-1. **文档管理**：上传、列表、预览/编辑（Excel 单元格编辑 + 行增删复制）、删除、检索预览
+1. **文档管理**：上传、列表、预览/编辑（Excel 单元格编辑 + 行增删复制）、删除（同步清向量+缓存）、检索预览
 2. **向量管理**：分模块查看分块列表、孤立向量检测清理
-3. **LLM 配置**：服务商选择、API Key、Base URL、模型、测试连接
+3. **LLM 配置**：服务商选择、API Key、Base URL、模型、测试连接、状态面板（含降级倒计时）
 
 ### 10.3 通用组件
 
 - **BlocksRenderer**：统一渲染 heading/paragraph/table/image/list/divider
 - **MetaTagRenderer**：AI 回答中的 [URL:][IMAGE:] 标记渲染
-- **ModuleBrowseView**：模块默认浏览视图（文档卡片网格）
+- **ModuleBrowseView**：模块文档卡片网格列表（点击进详情页）
+- **DocDetailPage**：全屏文档详情页（iframe 原生预览 + 自动排版切换）
+- **NativePreview**：原生预览组件（PDF/P图片 iframe + Office 降级提示）
+- **ViewModeToggle**：自动排版 / 原生预览 模式切换
 
 ---
 
@@ -499,11 +589,15 @@ geo-kb-v2/
 ├── uploads/              # 上传文件（原文件存储）
 ├── data/
 │   ├── chromadb/         # 向量库持久化
-│   ├── cache/            # MD5 缓存
+│   ├── cache/            # MD5 缓存（含 LLM 布局决策结果）
+│   ├── images/           # 内嵌图片提取存储（#6）
 │   └── llm_config.json   # LLM 配置
 ├── package.json
 ├── tsconfig.json
-└── vite.config.ts
+├── vite.config.ts
+├── README.md             # 项目说明
+├── DESIGN_DOC.md         # 设计文档
+└── .gitignore
 ```
 
 ### 13.4 Embedding 模型路径
@@ -514,7 +608,7 @@ geo-kb-v2/
 
 ## 14. 后续规划
 
-### 14.1 短期（已完成）
+### 14.1 已完成（v2.3.0）
 
 - [x] 统一 blocks 结构
 - [x] MD5 缓存机制
@@ -524,22 +618,30 @@ geo-kb-v2/
 - [x] LLM API 集成（8 服务商）
 - [x] 富文本原格式展示（合并单元格/超链接/样式）
 - [x] 各模块前端展示设计
+- [x] PIDF/PPT 仅预览不向量化
+- [x] 原生文档全屏预览（iframe 零格式丢失）
+- [x] 双模式切换（自动排版 ↔ 原生预览）
+- [x] 内嵌图片提取与存储（Excel/DOCX/PDF/PPTX）
+- [x] 特征统计引擎 + 5 种模板规则匹配
+- [x] LLM 布局决策（首次上传调一次 API，结果写缓存）
+- [x] 降级保障（3 级：未配置→额度耗尽→LLM决策降级，5 分钟冷却窗口）
+- [x] 扫描版 PDF 检测与提示
+- [x] 页面内展开改为全屏详情页（DocDetailPage）
+- [x] GitHub 仓库推送（https://github.com/LiQ002/geo-kb）
 
 ### 14.2 中期
 
-- [ ] 双模式切换（自动排版 vs 原生预览 PDF.js）
-- [ ] 内嵌图片提取与存储（不只是检测数量，提取图片文件）
-- [ ] 大模型布局决策（LLM 内容理解 → 模板选择）
-- [ ] 特征统计引擎增强（自动选模板，减少硬编码）
-- [ ] 降级保障（LLM 额度耗尽 → 纯代码规则引擎自动接管）
+- [ ] OnlyOffice 在线编辑（复杂格式零丢失，需 Docker + JWT + 回调）
+- [ ] 多模块链接型文档自动化（官网链接直接提交，自动抓取+解析+向量化）
+- [ ] 数据导出（知识库导出为标准格式）
+- [ ] 文档版本管理（同一文档多版本对比）
 
 ### 14.3 长期
 
-- [ ] OnlyOffice 在线编辑（复杂格式零丢失）
 - [ ] 多模态 Embedding（图片内容检索）
-- [ ] 扫描版 PDF 检测与提示
 - [ ] 用户权限管理（多用户、分模块权限）
-- [ ] 数据导出（知识库导出为标准格式）
+- [ ] 定时自动同步（外部数据源定期拉取）
+- [ ] 移动端适配
 
 ---
 
