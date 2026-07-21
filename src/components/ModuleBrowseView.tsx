@@ -43,12 +43,14 @@ export default function ModuleBrowseView({ module }: Props) {
   // 如果选中了文档，进入全屏详情页
   if (selectedDoc) {
     return (
-      <DocDetailPage
-        docId={selectedDoc.doc_id}
-        filename={selectedDoc.filename}
-        ext={selectedDoc.ext}
-        onBack={() => setSelectedDoc(null)}
-      />
+      <div style={{ height: '100%', display: 'flex', flexDirection: 'column' }}>
+        <DocDetailPage
+          docId={selectedDoc.doc_id}
+          filename={selectedDoc.filename}
+          ext={selectedDoc.ext}
+          onBack={() => setSelectedDoc(null)}
+        />
+      </div>
     );
   }
 

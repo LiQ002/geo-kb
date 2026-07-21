@@ -64,7 +64,7 @@ def _save_image(doc_id: str, data: bytes, suffix: str, source: str, idx: int) ->
     }
     return {
         "filename": filename,
-        "src": f"/api/images/{doc_id}/{filename}",
+        "src": f"/api/admin/images/{doc_id}/{filename}",
         "mime": mime_map.get(suffix, "image/png"),
         "size": len(data),
         "source": source,

@@ -246,6 +246,17 @@ export interface DocContentPage {
   images?: any[];
   image_count?: number;
 }
+export interface RichRun {
+  t: string;        // 文本内容
+  b?: boolean;      // 加粗
+  i?: boolean;      // 斜体
+  u?: boolean;      // 下划线
+  c?: string;       // 颜色（如 "FF0000" 或 "#FF0000"）
+  s?: number;       // 字号
+  href?: string;    // 超链接 URL
+  code?: boolean;   // 行内代码
+}
+
 export interface BlockItem {
   type: string;
   text?: string;
@@ -275,6 +286,8 @@ export interface BlockItem {
   width?: number;
   height?: number;
   image_srcs?: string[];  // Excel 工作表提取的多张图片 URL
+  runs?: RichRun[];          // 富文本 runs（段落/标题/DOCX）
+  runs_items?: RichRun[][];  // 列表项的富文本 runs
 }
 
 export interface BlocksStats {

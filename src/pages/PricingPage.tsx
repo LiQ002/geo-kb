@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, Fragment } from 'react';
 import type { ReactNode } from 'react';
 import { ragChat, type RAGResponse, getModuleDocuments, getDocumentContent, type ModuleDocInfo, type DocContent } from '../api';
 
@@ -663,16 +663,15 @@ export default function PricingPage() {
                       {pricingData.stageGroups.map((group, gi) => {
                         const isExpanded = expandedStages.has(group.stage);
                         return (
-                          <>
-                            <tr key={gi} onClick={() => toggleStage(group.stage)} style={{ background: '#EEEDFE', cursor: 'pointer', borderBottom: '1px solid #e2e8f0' }}>
+                          <Fragment key={gi}>
+                            <tr onClick={() => toggleStage(group.stage)} style={{ background: '#EEEDFE', cursor: 'pointer', borderBottom: '1px solid #e2e8f0' }}>
                               <td colSpan={compareVersions.size + 1} style={{ padding: '8px 12px', fontWeight: 500, color: '#3C3489', fontSize: 13 }}>
                                 {isExpanded ? '▼' : '▶'} {group.stage}
                                 <span style={{ fontSize: 11, color: '#7F77DD', fontWeight: 400, marginLeft: 8 }}>({group.rows.length}项)</span>
                               </td>
                             </tr>
                             {isExpanded && group.rows.map((row, ri) => (
-                              <tr key={`${gi}-${ri}`} style={{ borderBottom: '1px solid #f1f5f9' }}>
-                                <td style={{ padding: '8px 12px', position: 'sticky', left: 0, background: 'white', zIndex: 1, verticalAlign: 'top' }}>
+                              <tr key={`${gi}-${ri}`} style={{ borderBottom: '1px solid #f1f5f9' }}>                                <td style={{ padding: '8px 12px', position: 'sticky', left: 0, background: 'white', zIndex: 1, verticalAlign: 'top' }}>
                                   <div style={{ fontSize: 12, fontWeight: 500, color: '#1e293b' }}>{row.item}</div>
                                   {row.detail && (
                                     <div style={{ fontSize: 11, color: '#94a3b8', marginTop: 2, display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden', lineHeight: 1.4 }}>
@@ -702,7 +701,7 @@ export default function PricingPage() {
                                 })}
                               </tr>
                             ))}
-                          </>
+                          </Fragment>
                         );
                       })}
                     </tbody>

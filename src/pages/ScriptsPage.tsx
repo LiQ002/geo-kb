@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
-import { ragChat, getModuleDocuments, type RAGResponse, type SourceRef, type ModuleDocInfo } from '../api';
-import ModuleBrowseView from '../components/ModuleBrowseView';
+import { ragChat, getModuleDocuments, type RAGResponse, type SourceRef } from '../api';
+import ScriptsDocView from '../components/ScriptsDocView';
 
 const MODULE = 'sales';
 
@@ -342,8 +342,8 @@ export default function ScriptsPage() {
           </div>
         ) : (
           /* Docs tab — 话术资料 */
-          <div style={{ padding: '16px 24px' }}>
-            <ModuleBrowseView module={MODULE} />
+          <div style={{ height: '100%', overflow: 'hidden' }}>
+            <ScriptsDocView module={MODULE} />
           </div>
         )}
       </div>

@@ -28,8 +28,8 @@ export default function CasesPage() {
   const suggestions = ['教育行业案例', '医疗行业成功案例', '效果怎么样？', '有哪些客户？'];
 
   return (
-    <div>
-      <div style={{ padding: '16px 24px 0', maxWidth: 1200, margin: '0 auto' }}>
+    <div style={{ height: '100%', display: 'flex', flexDirection: 'column' }}>
+      <div style={{ padding: '16px 24px 0', maxWidth: 1200, margin: '0 auto', width: '100%', flexShrink: 0 }}>
         <div style={{ display: 'flex', gap: 8, marginBottom: 12 }}>
           <input
             type="text" value={query} onChange={(e) => setQuery(e.target.value)}
@@ -84,7 +84,9 @@ export default function CasesPage() {
           </div>
         </div>
       ) : (
-        <ModuleBrowseView module={MODULE} />
+        <div style={{ flex: 1, overflow: 'hidden' }}>
+          <ModuleBrowseView module={MODULE} />
+        </div>
       )}
     </div>
   );

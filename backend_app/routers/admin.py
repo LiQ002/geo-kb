@@ -305,8 +305,8 @@ async def get_document_content(doc_id: str, refresh: bool = False):
                             # JSON 不支持 tuple key，用 "row_col" 字符串
                             cell_info[f"{cell.row}_{cell.column}"] = info
                     rows.append(row_data)
-                # 过滤全空行
-                rows = [r for r in rows if any(c for c in r)]
+                # 不过滤空行 — 空行可能对齐合并单元格坐标
+                # rows = [r for r in rows if any(c for c in r)]
 
                 # 合并单元格范围
                 merged_ranges = []
@@ -379,20 +379,74 @@ async def get_document_content(doc_id: str, refresh: bool = False):
             from docx import Document as DocxDocument
             doc = DocxDocument(str(f))
             paragraphs = []
+            # 构建超链接映射：rId → URL
+            hyperlink_map = {}
+            for rel in doc.part.rels.values():
+                if "hyperlink" in rel.reltype:
+                    hyperlink_map[rel.rId] = rel.target_ref
+
             for p in doc.paragraphs:
                 if p.text.strip():
                     runs_info = []
-                    for run in p.runs:
-                        ri = {"text": run.text}
-                        if run.bold: ri["bold"] = True
-                        if run.italic: ri["italic"] = True
-                        if run.underline: ri["underline"] = True
-                        if run.font.color and run.font.color.rgb:
-                            ri["color"] = str(run.font.color.rgb)
-                        if run.font.size:
-                            ri["size"] = run.font.size.pt
-                        # python-docx Run 对象没有 hyperlink 属性，跳过
-                        runs_info.append(ri)
+                    # 遍历 paragraph 的 XML 子元素，保持顺序
+                    from lxml import etree
+                    nsmap = {
+                        'w': 'http://schemas.openxmlformats.org/wordprocessingml/2006/main',
+                        'r': 'http://schemas.openxmlformats.org/officeDocument/2006/relationships',
+                    }
+                    for child in p._element:
+                        tag = etree.QName(child).localname
+                        if tag == 'r':
+                            # 普通 run
+                            t_el = child.find('.//w:t', nsmap)
+                            text = t_el.text if t_el is not None else ''
+                            if not text:
+                                continue
+                            ri = {"text": text}
+                            rpr = child.find('w:rPr', nsmap)
+                            if rpr is not None:
+                                if rpr.find('w:b', nsmap) is not None:
+                                    ri["bold"] = True
+                                if rpr.find('w:i', nsmap) is not None:
+                                    ri["italic"] = True
+                                if rpr.find('w:u', nsmap) is not None:
+                                    ri["underline"] = True
+                                color_el = rpr.find('w:color', nsmap)
+                                if color_el is not None and color_el.get('{http://schemas.openxmlformats.org/wordprocessingml/2006/main}val'):
+                                    ri["color"] = color_el.get('{http://schemas.openxmlformats.org/wordprocessingml/2006/main}val')
+                                sz_el = rpr.find('w:sz', nsmap)
+                                if sz_el is not None:
+                                    sz_val = sz_el.get('{http://schemas.openxmlformats.org/wordprocessingml/2006/main}val')
+                                    if sz_val:
+                                        ri["size"] = int(sz_val) / 2  # half-points to points
+                            runs_info.append(ri)
+                        elif tag == 'hyperlink':
+                            # 超链接 run
+                            rid = child.get('{http://schemas.openxmlformats.org/officeDocument/2006/relationships}id')
+                            url = hyperlink_map.get(rid, '')
+                            for r_el in child.findall('w:r', nsmap):
+                                t_el = r_el.find('w:t', nsmap)
+                                text = t_el.text if t_el is not None else ''
+                                if not text:
+                                    continue
+                                ri = {"text": text, "href": url}
+                                rpr = r_el.find('w:rPr', nsmap)
+                                if rpr is not None:
+                                    if rpr.find('w:b', nsmap) is not None:
+                                        ri["bold"] = True
+                                    if rpr.find('w:i', nsmap) is not None:
+                                        ri["italic"] = True
+                                    if rpr.find('w:u', nsmap) is not None:
+                                        ri["underline"] = True
+                                    color_el = rpr.find('w:color', nsmap)
+                                    if color_el is not None and color_el.get('{http://schemas.openxmlformats.org/wordprocessingml/2006/main}val'):
+                                        ri["color"] = color_el.get('{http://schemas.openxmlformats.org/wordprocessingml/2006/main}val')
+                                    sz_el = rpr.find('w:sz', nsmap)
+                                    if sz_el is not None:
+                                        sz_val = sz_el.get('{http://schemas.openxmlformats.org/wordprocessingml/2006/main}val')
+                                        if sz_val:
+                                            ri["size"] = int(sz_val) / 2
+                                runs_info.append(ri)
                     paragraphs.append({
                         "text": p.text.strip(),
                         "style": p.style.name if p.style else "Normal",
@@ -578,7 +632,38 @@ async def serve_document_file(doc_id: str):
         raise HTTPException(status_code=404, detail="文档不存在")
     parts = f.name.split("_", 1)
     filename = parts[1] if len(parts) > 1 else f.name
-    return FileResponse(str(f), filename=filename)
+    # 不传 filename 给 FileResponse，避免 Starlette 强制 attachment
+    # 用 Response 手动设置 Content-Disposition: inline
+    from fastapi.responses import Response
+    data = f.read_bytes()
+    # 根据扩展名推断 Content-Type
+    ext = f.suffix.lower()
+    content_type_map = {
+        '.pdf': 'application/pdf',
+        '.xlsx': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        '.xls': 'application/vnd.ms-excel',
+        '.docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+        '.doc': 'application/msword',
+        '.pptx': 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+        '.ppt': 'application/vnd.ms-powerpoint',
+        '.txt': 'text/plain; charset=utf-8',
+        '.md': 'text/plain; charset=utf-8',
+        '.csv': 'text/csv; charset=utf-8',
+        '.png': 'image/png',
+        '.jpg': 'image/jpeg',
+        '.jpeg': 'image/jpeg',
+        '.gif': 'image/gif',
+        '.svg': 'image/svg+xml',
+        '.webp': 'image/webp',
+    }
+    ct = content_type_map.get(ext, 'application/octet-stream')
+    # RFC 5987 编码 filename，支持中文
+    from urllib.parse import quote
+    encoded_filename = quote(filename)
+    headers = {
+        'Content-Disposition': f'inline; filename*=utf-8\'\'{encoded_filename}',
+    }
+    return Response(content=data, media_type=ct, headers=headers)
 
 class RevectorizeRequest(BaseModel):
     module: str = ""

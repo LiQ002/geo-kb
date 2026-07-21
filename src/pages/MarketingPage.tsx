@@ -28,8 +28,8 @@ export default function MarketingPage() {
   const suggestions = ['朋友圈推广文案', '产品宣传介绍', '客户见证素材', '推广海报文案'];
 
   return (
-    <div>
-      <div style={{ padding: '16px 24px 0', maxWidth: 1200, margin: '0 auto' }}>
+    <div style={{ height: '100%', display: 'flex', flexDirection: 'column' }}>
+      <div style={{ padding: '16px 24px 0', maxWidth: 1200, margin: '0 auto', width: '100%', flexShrink: 0 }}>
         <div style={{ display: 'flex', gap: 8, marginBottom: 12 }}>
           <input
             type="text" value={query} onChange={(e) => setQuery(e.target.value)}
@@ -81,7 +81,9 @@ export default function MarketingPage() {
           </div>
         </div>
       ) : (
-        <ModuleBrowseView module={MODULE} />
+        <div style={{ flex: 1, overflow: 'hidden' }}>
+          <ModuleBrowseView module={MODULE} />
+        </div>
       )}
     </div>
   );

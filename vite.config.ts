@@ -19,4 +19,18 @@ export default defineConfig({
       },
     },
   },
+  optimizeDeps: {
+    include: ['react-preview-excel', 'xlsx'],
+  },
+  build: {
+    chunkSizeWarningLimit: 2000,
+    rollupOptions: {
+      output: {
+        manualChunks: {
+          'excel-preview': ['react-preview-excel'],
+          xlsx: ['xlsx'],
+        },
+      },
+    },
+  },
 });

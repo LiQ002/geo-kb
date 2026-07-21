@@ -28,8 +28,8 @@ export default function ServicePage() {
   const suggestions = ['完整交付流程', '售前需要做什么？', '信息收集表怎么填？', '特殊行业怎么处理？'];
 
   return (
-    <div>
-      <div style={{ padding: '16px 24px 0', maxWidth: 1200, margin: '0 auto' }}>
+    <div style={{ height: '100%', display: 'flex', flexDirection: 'column' }}>
+      <div style={{ padding: '16px 24px 0', maxWidth: 1200, margin: '0 auto', width: '100%', flexShrink: 0 }}>
         <div style={{ display: 'flex', gap: 8, marginBottom: 12 }}>
           <input
             type="text" value={query} onChange={(e) => setQuery(e.target.value)}
@@ -87,7 +87,9 @@ export default function ServicePage() {
           </div>
         </div>
       ) : (
-        <ModuleBrowseView module={MODULE} />
+        <div style={{ flex: 1, overflow: 'hidden' }}>
+          <ModuleBrowseView module={MODULE} />
+        </div>
       )}
     </div>
   );

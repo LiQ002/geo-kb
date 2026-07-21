@@ -337,36 +337,103 @@ def _pdf_to_blocks(doc_content: dict) -> list[dict]:
 
 
 def _docx_to_blocks(doc_content: dict) -> list[dict]:
-    """DOCX → blocks"""
+    """DOCX → blocks（保留 runs 富文本信息，字号启发式识别标题层级）"""
     blocks: list[dict] = []
     pages = doc_content.get("pages", [])
     if not pages:
         return blocks
 
     page0 = pages[0]
+
+    # 先扫描一遍所有段落的字号，建立字号分布，用于启发式标题判定
+    all_sizes = []
+    for p in page0.get("paragraphs", []):
+        runs = p.get("runs", [])
+        for r in runs:
+            sz = r.get("size")
+            if sz:
+                all_sizes.append(sz)
+    # 正文字号 = 出现次数最多的字号（平局取最小值，避免把标题字号误判为正文）
+    from collections import Counter
+    if all_sizes:
+        size_counts = Counter(all_sizes)
+        max_count = max(size_counts.values())
+        body_size = min(s for s, c in size_counts.items() if c == max_count)
+    else:
+        body_size = 11.0
+
     for p in page0.get("paragraphs", []):
         text = p.get("text", "").strip()
         if not text:
             continue
         style = p.get("style", "Normal")
+        runs = p.get("runs", [])
+        # 构建 rich text runs 供前端渲染
+        rich_runs = []
+        max_run_size = 0
+        is_all_bold = True
+        for r in runs:
+            rt = r.get("text", "")
+            if not rt:
+                continue
+            ri = {"t": rt}
+            if r.get("bold"):
+                ri["b"] = True
+            else:
+                is_all_bold = False
+            if r.get("italic"):
+                ri["i"] = True
+            if r.get("underline"):
+                ri["u"] = True
+            if r.get("color"):
+                ri["c"] = str(r["color"])
+            if r.get("size"):
+                ri["s"] = r["size"]
+                if r["size"] > max_run_size:
+                    max_run_size = r["size"]
+            if r.get("href"):
+                ri["href"] = r["href"]
+            rich_runs.append(ri)
+
+        # 判定标题层级：
+        # 1) 样式名匹配（python-docx 的 Heading 1/2/3）
+        # 2) 启发式：字号 ≥ body_size+10 且加粗 → heading1
+        #            字号 ≥ body_size+6 且加粗 → heading2
+        #            字号 ≥ body_size+3 且加粗 → heading3
+        is_heading = False
         if "Heading 1" in style or "标题 1" in style:
-            blocks.append({"type": "heading1", "text": text})
+            blocks.append({"type": "heading1", "text": text, "runs": rich_runs})
+            is_heading = True
         elif "Heading 2" in style or "标题 2" in style:
-            blocks.append({"type": "heading2", "text": text})
+            blocks.append({"type": "heading2", "text": text, "runs": rich_runs})
+            is_heading = True
         elif "Heading 3" in style or "标题 3" in style:
-            blocks.append({"type": "heading3", "text": text})
-        elif "Heading" in style or "标题" in style:
-            blocks.append({"type": "heading3", "text": text})
+            blocks.append({"type": "heading3", "text": text, "runs": rich_runs})
+            is_heading = True
+        elif "Heading" in style or "Title" in style or "标题" in style:
+            blocks.append({"type": "heading2", "text": text, "runs": rich_runs})
+            is_heading = True
         elif "List" in style or "列表" in style:
-            blocks.append({"type": "list", "items": [text], "list_type": "ul"})
-        else:
-            blocks.append({"type": "paragraph", "text": text})
+            blocks.append({"type": "list", "items": [text], "list_type": "ul", "runs_items": [rich_runs]})
+            is_heading = True
+
+        if not is_heading:
+            # 启发式：根据字号和加粗判断标题
+            if max_run_size >= body_size + 10 and is_all_bold:
+                blocks.append({"type": "heading1", "text": text, "runs": rich_runs})
+            elif max_run_size >= body_size + 6 and is_all_bold:
+                blocks.append({"type": "heading2", "text": text, "runs": rich_runs})
+            elif max_run_size >= body_size + 3 and is_all_bold:
+                blocks.append({"type": "heading3", "text": text, "runs": rich_runs})
+            else:
+                blocks.append({"type": "paragraph", "text": text, "runs": rich_runs})
 
     for table in page0.get("tables", []):
         blocks.append({"type": "table", "data": [[{"val": c} for c in row] for row in table]})
 
-    if page0.get("images"):
-        blocks.append({"type": "image", "count": len(page0["images"]), "note": f"文档包含 {len(page0['images'])} 张内嵌图片"})
+    # 每张图片作为独立 image block（src 由 _enrich_blocks_with_images 注入）
+    for img_info in page0.get("images", []):
+        blocks.append({"type": "image", "note": "内嵌图片"})
 
     return blocks
 
@@ -389,58 +456,145 @@ def _pptx_to_blocks(doc_content: dict) -> list[dict]:
     return blocks
 
 
+def _parse_inline_md(text: str) -> list[dict]:
+    """解析 Markdown 行内格式，返回 rich runs 数组。
+    支持：**bold**, *italic*, [link](url), `code`
+    每个 run: {t: 文本, b?: True, i?: True, href?: url, code?: True}
+    """
+    import re
+    runs = []
+    # 正则：先匹配链接、粗体、斜体、行内代码
+    pattern = re.compile(
+        r'(\[([^\]]+)\]\(([^)]+)\))'  # [text](url)
+        r'|(\*\*(.+?)\*\*)'            # **bold**
+        r'|(\*(.+?)\*)'                # *italic*
+        r'|(`(.+?)`)'                  # `code`
+    )
+    last_end = 0
+    for m in pattern.finditer(text):
+        if m.start() > last_end:
+            runs.append({"t": text[last_end:m.start()]})
+        if m.group(1):  # link
+            runs.append({"t": m.group(2), "href": m.group(3)})
+        elif m.group(4):  # bold
+            runs.append({"t": m.group(5), "b": True})
+        elif m.group(6):  # italic
+            runs.append({"t": m.group(7), "i": True})
+        elif m.group(8):  # code
+            runs.append({"t": m.group(9), "code": True})
+        last_end = m.end()
+    if last_end < len(text):
+        runs.append({"t": text[last_end:]})
+    return runs if runs else [{"t": text}]
+
+
 def _text_to_blocks(doc_content: dict) -> list[dict]:
-    """TXT/MD/CSV → blocks"""
+    """TXT/MD/CSV → blocks（支持 Markdown 表格 + 行内格式）"""
     text = doc_content.get("text", "")
     if not text:
         return []
 
     lines = text.split("\n")
     blocks: list[dict] = []
-    list_items: list[str] = []
+    list_items: list[dict] = []  # 改为 dict，含 runs
+    list_type = "ul"
 
     def flush_list():
         nonlocal list_items
         if list_items:
-            blocks.append({"type": "list", "items": list_items, "list_type": "ul"})
+            blocks.append({"type": "list", "items": [it["t"] for it in list_items], "list_type": list_type, "runs_items": [it["runs"] for it in list_items]})
             list_items = []
 
-    for line in lines:
-        stripped = line.strip()
+    i = 0
+    while i < len(lines):
+        stripped = lines[i].strip()
         if not stripped:
             flush_list()
+            i += 1
             continue
 
         # Markdown 标题
         if stripped.startswith("######"):
             flush_list()
-            blocks.append({"type": "heading3", "text": stripped[6:].strip()})
+            blocks.append({"type": "heading3", "text": stripped[6:].strip(), "runs": _parse_inline_md(stripped[6:].strip())})
+            i += 1
         elif stripped.startswith("#####"):
             flush_list()
-            blocks.append({"type": "heading3", "text": stripped[5:].strip()})
+            blocks.append({"type": "heading3", "text": stripped[5:].strip(), "runs": _parse_inline_md(stripped[5:].strip())})
+            i += 1
         elif stripped.startswith("####"):
             flush_list()
-            blocks.append({"type": "heading3", "text": stripped[4:].strip()})
+            blocks.append({"type": "heading3", "text": stripped[4:].strip(), "runs": _parse_inline_md(stripped[4:].strip())})
+            i += 1
         elif stripped.startswith("###"):
             flush_list()
-            blocks.append({"type": "heading3", "text": stripped[3:].strip()})
+            blocks.append({"type": "heading3", "text": stripped[3:].strip(), "runs": _parse_inline_md(stripped[3:].strip())})
+            i += 1
         elif stripped.startswith("##"):
             flush_list()
-            blocks.append({"type": "heading2", "text": stripped[2:].strip()})
+            blocks.append({"type": "heading2", "text": stripped[2:].strip(), "runs": _parse_inline_md(stripped[2:].strip())})
+            i += 1
         elif stripped.startswith("#"):
             flush_list()
-            blocks.append({"type": "heading1", "text": stripped[1:].strip()})
+            blocks.append({"type": "heading1", "text": stripped[1:].strip(), "runs": _parse_inline_md(stripped[1:].strip())})
+            i += 1
         elif stripped.startswith("---") or stripped.startswith("***") or stripped.startswith("___"):
             flush_list()
             blocks.append({"type": "divider"})
+            i += 1
         elif stripped.startswith("- ") or stripped.startswith("* ") or stripped.startswith("+ "):
-            list_items.append(stripped[2:].strip())
+            if list_type != "ul":
+                flush_list()
+            runs = _parse_inline_md(stripped[2:].strip())
+            list_items.append({"t": stripped[2:].strip(), "runs": runs})
+            list_type = "ul"
+            i += 1
         elif len(stripped) > 2 and stripped[0].isdigit() and stripped[1] == ".":
+            if list_type != "ol":
+                flush_list()
+            runs = _parse_inline_md(stripped[3:].strip())
+            list_items.append({"t": stripped[3:].strip(), "runs": runs})
+            list_type = "ol"
+            i += 1
+        elif "|" in stripped and i + 1 < len(lines) and "---" in lines[i + 1] and "|" in lines[i + 1]:
+            # Markdown 表格
             flush_list()
-            blocks.append({"type": "list", "items": [stripped[3:].strip()], "list_type": "ol"})
+            # 收集表格行
+            table_lines = [stripped]
+            i += 1
+            # 跳过分隔行 |---|---|
+            if i < len(lines) and "---" in lines[i]:
+                i += 1
+            while i < len(lines):
+                row_line = lines[i].strip()
+                if not row_line or "|" not in row_line:
+                    break
+                table_lines.append(row_line)
+                i += 1
+            # 解析表格
+            table_data = []
+            for tl in table_lines:
+                # 去掉首尾的 |
+                clean = tl.strip()
+                if clean.startswith("|"):
+                    clean = clean[1:]
+                if clean.endswith("|"):
+                    clean = clean[:-1]
+                cells = [c.strip() for c in clean.split("|")]
+                # 每个 cell 用 _parse_inline_md 解析行内格式
+                table_data.append([{"val": c, "runs": _parse_inline_md(c)} for c in cells])
+            if table_data:
+                blocks.append({
+                    "type": "table",
+                    "data": table_data,
+                    "row_count": len(table_data),
+                    "col_count": len(table_data[0]) if table_data else 0,
+                })
         else:
             flush_list()
-            blocks.append({"type": "paragraph", "text": stripped})
+            runs = _parse_inline_md(stripped)
+            blocks.append({"type": "paragraph", "text": stripped, "runs": runs})
+            i += 1
 
     flush_list()
     return blocks
