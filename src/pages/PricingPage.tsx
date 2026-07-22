@@ -17,6 +17,16 @@ const VERSION_COLORS = [
   { name: '医生个人IP-高级', color: '#042C53', bg: '#E6F1FB', border: '#85B7EB' },
 ];
 
+// 分档信息：哪些版本属于同一档（用于分组显示）
+const VERSION_GROUPS = [
+  { label: '标准版', indices: [0, 1, 2, 3] },          // 尊享版、尊享升级版、行业版-旅游、行业版-教育
+  { label: '医疗行业版', indices: [4, 5, 6] },            // 初级、中级、高级
+  { label: '医生个人IP版', indices: [7, 8] },            // 初级、高级
+];
+
+// 需要在价格上加"起"字的版本索引
+const VERSIONS_NEED_PRICE_PREFIX = [4, 5, 6, 7, 8]; // 医疗三档 + IP两档
+
 interface PricingRow {
   stage: string;
   item: string;
@@ -49,51 +59,77 @@ function parsePricingExcel(content: DocContent): PricingData | null {
   const rows = sheet.rows;
   if (rows.length < 4) return null;
 
-  const versionRow0 = rows[0] || [];
-  const versionRow1 = rows[1] || [];
-  const versions: string[] = [];
-  const versionDescriptions: string[] = [];
+  // Excel structure (0-indexed):
+  // row0 = empty header
+  // row1 = version names (with merged cells for parent versions)
+  //   col4=尊享版, col5=尊享升级版, col6=行业版-旅游, col7=行业版-教育
+  //   col8=行业版-医疗(merged col8-10, only col8 has value)
+  //   col11=个人IP版(merged col11-12, only col11 has value)
+  // row2 = sub-version names (医疗三档, IP两档)
+  //   col8=行业版-初级医疗, col9=行业版-中级医疗, col10=行业版-高级医疗
+  //   col11=医生个人IP-初级, col12=医生个人IP-高级
+  // row3 = 适合的客户 (descriptions)
+  // row4+ = data rows
 
-  // col0-3 是固定列(序号/阶段/项目/详情), col4+ 是版本列
-  // row1是主版本名(合并单元格), row2是子版本名(医疗三档/IP两档)
-  // 遍历 col4 到最后一列
-  // row1是主版本名(合并单元格,如"行业版-医疗"合并col8-10)
-  // row2是子版本名(如"行业版-初级医疗"),优先用row2,为空时用row1
-  const maxCols = Math.max(versionRow0.length, versionRow1.length);
+  const versionRow1 = rows[1] || [];  // version headers (row 2 in Excel)
+  const versionRow2 = rows[2] || [];  // sub-version headers (row 3 in Excel)
+  const versions: string[] = [];
+  const versionColIndices: number[] = [];
+
+  // Determine version columns: for each column, check both rows
+  // Priority: sub-version (row2) > parent version (row1)
+  const maxCols = Math.max(versionRow1.length, versionRow2.length);
   for (let c = 4; c < maxCols; c++) {
-    const v0 = (versionRow0[c] || '').trim();
-    const v1 = (versionRow1[c] || '').trim();
-    const name = v1 || v0;
+    const v1 = (versionRow1[c] || '').trim();   // parent version name
+    const v2 = (versionRow2[c] || '').trim();   // sub-version name
+    // Use sub-version if available, otherwise parent version
+    const name = v2 || v1;
     if (name) {
       versions.push(name);
-      versionDescriptions.push('');
+      versionColIndices.push(c);
     }
   }
 
   if (versions.length === 0) return null;
 
-  // row2: 适合的客户描述
-  const descRow = rows[2] || [];
+  // row3 = 适合的客户描述 (descriptions)
+  const descRow = rows[3] || [];
+  const versionDescriptions: string[] = [];
   for (let i = 0; i < versions.length; i++) {
-    const d = (descRow[4 + i] || '').trim();
-    if (d) versionDescriptions[i] = d;
+    const colIdx = versionColIndices[i];
+    const d = (descRow[colIdx] || '').trim();
+    versionDescriptions.push(d);
   }
 
-  // row3+: 数据行
+  // row4+ = data rows
+  // Handle merged cells: when 'item' (col2) is empty but 'detail' (col3) has a value,
+  // it's a sub-row of a merged cell group. Inherit the last non-empty item.
   const pricingRows: PricingRow[] = [];
   let currentStage = '';
-  for (let r = 3; r < rows.length; r++) {
+  for (let r = 4; r < rows.length; r++) {
     const row = rows[r] || [];
     const stage = (row[1] || '').trim();
     if (stage) currentStage = stage;
-    const item = (row[2] || '').trim();
-    if (!item) continue;
+
+    let item = (row[2] || '').trim();
     const detail = (row[3] || '').trim();
-    const values: string[] = [];
-    for (let c = 0; c < versions.length; c++) {
-      values.push(((row[4 + c] || '').trim()));
+
+    // If item is empty but detail has content, this is a sub-row of a merged cell
+    // Use the detail as the item name (e.g., DeepSeek, B2B媒体平台, etc.)
+    let effectiveDetail = detail;
+    if (!item && detail) {
+      item = detail;
+      effectiveDetail = '';  // detail moved to item, no need to repeat
     }
-    pricingRows.push({ stage: currentStage, item, detail, values });
+
+    if (!item) continue;
+
+    const values: string[] = [];
+    for (let i = 0; i < versions.length; i++) {
+      const colIdx = versionColIndices[i];
+      values.push(((row[colIdx] || '').trim()));
+    }
+    pricingRows.push({ stage: currentStage, item, detail: effectiveDetail, values });
   }
 
   // 提取价格
@@ -450,12 +486,20 @@ export default function PricingPage() {
   const suggestions = ['全部套餐价格对比', '教育行业报价方案', '医疗行业方案', '定制版怎么收费？'];
 
   const sortedVersions = pricingData ? pricingData.versions.map((v, i) => ({ name: v, idx: i })).sort((a, b) => {
-    const priceA = pricingData.versionPrices[a.idx] || '';
-    const priceB = pricingData.versionPrices[b.idx] || '';
-    const numA = parseInt(priceA.replace(/\D/g, '')) || 999999;
-    const numB = parseInt(priceB.replace(/\D/g, '')) || 999999;
-    return numA - numB;
+    // 按固定顺序排序，不按价格排序
+    const orderA = VERSION_COLORS.findIndex(c => c.name === pricingData.versions[a.idx]);
+    const orderB = VERSION_COLORS.findIndex(c => c.name === pricingData.versions[b.idx]);
+    return (orderA === -1 ? 999 : orderA) - (orderB === -1 ? 999 : orderB);
   }) : [];
+
+  // 给价格加"起"字 — 在价格末尾加"起"，如"23800/年起"
+  function formatPrice(price: string, versionIdx: number): string {
+    if (!price) return '';
+    if (VERSIONS_NEED_PRICE_PREFIX.includes(versionIdx)) {
+      return price.endsWith('起') ? price : `${price}起`;
+    }
+    return price;
+  }
 
   return (
     <div>
@@ -580,46 +624,55 @@ export default function PricingPage() {
             </div>
           ) : pricingData ? (
             <div>
-              {/* 版本卡片横排 */}
+              {/* 版本卡片横排 — 按分档分组显示 */}
               <div style={{ marginBottom: 20 }}>
                 <div style={{ fontSize: 14, fontWeight: 500, color: '#1e293b', marginBottom: 10, display: 'flex', alignItems: 'center', gap: 8 }}>
                   产品版本套餐
                   <span style={{ fontSize: 11, color: '#94a3b8', fontWeight: 400 }}>勾选对比（已选 {compareVersions.size}/{pricingData.versions.length}）</span>
                 </div>
-                <div style={{ display: 'flex', gap: 10, overflowX: 'auto', paddingBottom: 6 }}>
-                  {sortedVersions.map(({ name, idx }) => {
-                    const theme = VERSION_COLORS[idx % VERSION_COLORS.length];
-                    const isSelected = compareVersions.has(idx);
-                    const price = pricingData.versionPrices[idx] || '';
-                    const desc = pricingData.versionDescriptions[idx] || '';
-                    return (
-                      <div key={idx} onClick={() => toggleVersion(idx)}
-                        style={{
-                          minWidth: 190, maxWidth: 210, padding: 14, borderRadius: 12,
-                          border: isSelected ? `2px solid ${theme.color}` : '1px solid #e2e8f0',
-                          background: isSelected ? theme.bg : 'white',
-                          cursor: 'pointer', transition: 'all 0.15s', position: 'relative', flexShrink: 0,
-                        }}>
-                        {theme.recommended && (
-                          <div style={{ position: 'absolute', top: -10, right: 12, background: theme.color, color: 'white', fontSize: 10, fontWeight: 500, padding: '2px 10px', borderRadius: 4 }}>推荐</div>
-                        )}
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 8 }}>
-                          <div style={{
-                            width: 16, height: 16, borderRadius: 4,
-                            border: isSelected ? `2px solid ${theme.color}` : '2px solid #cbd5e1',
-                            background: isSelected ? theme.color : 'white',
-                            display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0,
-                          }}>
-                            {isSelected && <span style={{ color: 'white', fontSize: 10 }}>✓</span>}
-                          </div>
-                          <div style={{ fontSize: 13, fontWeight: 500, color: isSelected ? theme.color : '#1e293b' }}>{name}</div>
-                        </div>
-                        {price && <div style={{ fontSize: 19, fontWeight: 500, color: theme.color, marginBottom: 4 }}>{price}</div>}
-                        {desc && <div style={{ fontSize: 11, color: '#64748b', lineHeight: 1.5, display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>{desc}</div>}
+                {VERSION_GROUPS.map((group, gi) => {
+                  const groupVersions = sortedVersions.filter(sv => group.indices.includes(sv.idx));
+                  if (groupVersions.length === 0) return null;
+                  return (
+                    <div key={gi} style={{ marginBottom: 14 }}>
+                      <div style={{ fontSize: 12, fontWeight: 500, color: '#64748b', marginBottom: 6, paddingLeft: 2 }}>{group.label}</div>
+                      <div style={{ display: 'flex', gap: 10, overflowX: 'auto', paddingBottom: 6 }}>
+                        {groupVersions.map(({ name, idx }) => {
+                          const theme = VERSION_COLORS[idx % VERSION_COLORS.length];
+                          const isSelected = compareVersions.has(idx);
+                          const price = formatPrice(pricingData.versionPrices[idx] || '', idx);
+                          const desc = pricingData.versionDescriptions[idx] || '';
+                          return (
+                            <div key={idx} onClick={() => toggleVersion(idx)}
+                              style={{
+                                minWidth: 190, maxWidth: 210, padding: 14, borderRadius: 12,
+                                border: isSelected ? `2px solid ${theme.color}` : '1px solid #e2e8f0',
+                                background: isSelected ? theme.bg : 'white',
+                                cursor: 'pointer', transition: 'all 0.15s', position: 'relative', flexShrink: 0,
+                              }}>
+                              {theme.recommended && (
+                                <div style={{ position: 'absolute', top: -10, right: 12, background: theme.color, color: 'white', fontSize: 10, fontWeight: 500, padding: '2px 10px', borderRadius: 4 }}>推荐</div>
+                              )}
+                              <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 8 }}>
+                                <div style={{
+                                  width: 16, height: 16, borderRadius: 4,
+                                  border: isSelected ? `2px solid ${theme.color}` : '2px solid #cbd5e1',
+                                  background: isSelected ? theme.color : 'white',
+                                  display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0,
+                                }}>
+                                  {isSelected && <span style={{ color: 'white', fontSize: 10 }}>✓</span>}
+                                </div>
+                                <div style={{ fontSize: 13, fontWeight: 500, color: isSelected ? theme.color : '#1e293b' }}>{name}</div>
+                              </div>
+                              {price && <div style={{ fontSize: 19, fontWeight: 500, color: theme.color, marginBottom: 4 }}>{price}</div>}
+                              {desc && <div style={{ fontSize: 11, color: '#64748b', lineHeight: 1.5, display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden', cursor: 'help' }} title={desc}>{desc}</div>}
+                            </div>
+                          );
+                        })}
                       </div>
-                    );
-                  })}
-                </div>
+                    </div>
+                  );
+                })}
                 <div style={{ fontSize: 11, color: '#94a3b8', marginTop: 6 }}>点击卡片勾选/取消（至少保留 2 个）· 共 {pricingData.versions.length} 个版本</div>
               </div>
 
@@ -652,7 +705,7 @@ export default function PricingPage() {
                             <th key={idx} style={{ padding: '10px 12px', textAlign: 'center', fontWeight: 500, color: theme.color, background: theme.bg }}>
                               <div>{pricingData.versions[idx]}</div>
                               {pricingData.versionPrices[idx] && (
-                                <div style={{ fontSize: 11, fontWeight: 500, marginTop: 2 }}>{pricingData.versionPrices[idx]}</div>
+                                <div style={{ fontSize: 11, fontWeight: 500, marginTop: 2 }}>{formatPrice(pricingData.versionPrices[idx], idx)}</div>
                               )}
                             </th>
                           );
@@ -666,15 +719,16 @@ export default function PricingPage() {
                           <Fragment key={gi}>
                             <tr onClick={() => toggleStage(group.stage)} style={{ background: '#EEEDFE', cursor: 'pointer', borderBottom: '1px solid #e2e8f0' }}>
                               <td colSpan={compareVersions.size + 1} style={{ padding: '8px 12px', fontWeight: 500, color: '#3C3489', fontSize: 13 }}>
-                                {isExpanded ? '▼' : '▶'} {group.stage}
+                                {isExpanded ? '▼' : '▶'} {group.stage === '服务保证' ? '服务标准' : group.stage}
                                 <span style={{ fontSize: 11, color: '#7F77DD', fontWeight: 400, marginLeft: 8 }}>({group.rows.length}项)</span>
                               </td>
                             </tr>
                             {isExpanded && group.rows.map((row, ri) => (
-                              <tr key={`${gi}-${ri}`} style={{ borderBottom: '1px solid #f1f5f9' }}>                                <td style={{ padding: '8px 12px', position: 'sticky', left: 0, background: 'white', zIndex: 1, verticalAlign: 'top' }}>
-                                  <div style={{ fontSize: 12, fontWeight: 500, color: '#1e293b' }}>{row.item}</div>
-                                  {row.detail && (
-                                    <div style={{ fontSize: 11, color: '#94a3b8', marginTop: 2, display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden', lineHeight: 1.4 }}>
+                              <tr key={`${gi}-${ri}`} style={{ borderBottom: '1px solid #f1f5f9' }}>
+                                <td style={{ padding: '8px 12px', position: 'sticky', left: 0, background: 'white', zIndex: 1, verticalAlign: 'top' }}>
+                                  <div style={{ fontSize: 12, fontWeight: 500, color: '#1e293b' }} title={row.item}>{row.item}</div>
+                                  {row.detail && row.detail !== row.item && (
+                                    <div style={{ fontSize: 11, color: '#94a3b8', marginTop: 2, display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden', lineHeight: 1.4, cursor: 'help' }} title={row.detail}>
                                       {row.detail}
                                     </div>
                                   )}
@@ -683,8 +737,11 @@ export default function PricingPage() {
                                   const val = row.values[idx] || '';
                                   const fmt = formatValue(val);
                                   const theme = VERSION_COLORS[idx % VERSION_COLORS.length];
+                                  const isLongText = val.length > 20;
                                   return (
-                                    <td key={idx} style={{ padding: '8px 12px', textAlign: 'center', verticalAlign: 'middle' }}>
+                                    <td key={idx} style={{ padding: '8px 12px', textAlign: 'center', verticalAlign: 'middle', maxWidth: 200 }}
+                                      title={isLongText && !fmt.isYes && !fmt.isNo ? val : undefined}
+                                    >
                                       {fmt.isYes ? (
                                         <span style={{ color: '#3B6D11', fontSize: 16, fontWeight: 500 }}>✓</span>
                                       ) : fmt.isNo ? (
@@ -692,9 +749,9 @@ export default function PricingPage() {
                                       ) : fmt.isPrice ? (
                                         <span style={{ fontSize: 13, fontWeight: 500, color: theme.color }}>{val}</span>
                                       ) : fmt.isNumber ? (
-                                        <span style={{ fontSize: 11, color: '#444441', fontWeight: 500, whiteSpace: 'pre-line' }}>{val}</span>
+                                        <span style={{ fontSize: 11, color: '#444441', fontWeight: 500, whiteSpace: 'pre-line', display: '-webkit-box', WebkitLineClamp: 3, WebkitBoxOrient: 'vertical', overflow: 'hidden', cursor: isLongText ? 'help' : 'default' }}>{val}</span>
                                       ) : (
-                                        <span style={{ fontSize: 11, color: '#64748b' }}>{val || '—'}</span>
+                                        <span style={{ fontSize: 11, color: '#64748b', display: '-webkit-box', WebkitLineClamp: 3, WebkitBoxOrient: 'vertical', overflow: 'hidden', cursor: isLongText ? 'help' : 'default' }}>{val || '—'}</span>
                                       )}
                                     </td>
                                   );

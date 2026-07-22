@@ -84,7 +84,7 @@ export default function CasesPage() {
           </div>
         </div>
       ) : (
-        <div style={{ flex: 1, overflow: 'hidden' }}>
+        <div style={{ flex: 1, overflow: 'auto' }}>
           <ModuleBrowseView module={MODULE} />
         </div>
       )}

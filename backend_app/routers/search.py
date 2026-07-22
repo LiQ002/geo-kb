@@ -1,12 +1,13 @@
 from typing import Optional
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends
 from pydantic import BaseModel
 
 from ..config import Module, MODULE_LABELS, TOP_K
 from ..vector_store import vector_store
 from ..rag_engine import rag_engine
+from ..auth import require_kb
 
-router = APIRouter(prefix="/api", tags=["search"])
+router = APIRouter(prefix="/api", tags=["search"], dependencies=[Depends(require_kb)])
 
 class SearchRequest(BaseModel):
     query: str
@@ -50,10 +51,10 @@ async def chat(req: ChatRequest):
 
 @router.get("/modules")
 async def get_modules():
-    from ..config import MODULE_LABELS, Module
+    from ..config import MODULE_LABELS, MODULE_GEO_SCOPE, Module
     return {
         "data": [
-            {"value": m.value, "label": l}
+            {"value": m.value, "label": l, "geo_scope": MODULE_GEO_SCOPE.get(m, "domestic")}
             for m, l in MODULE_LABELS.items()
         ]
     }
@@ -61,5 +62,6 @@ async def get_modules():
 @router.get("/modules/{module}/stats")
 async def get_module_stats(module: str):
     if module not in [m.value for m in Module]:
-        return {"error": "无效模块"}
+        from fastapi import HTTPException
+        raise HTTPException(status_code=400, detail="无效模块")
     return {"data": vector_store.get_collection_stats(module)}

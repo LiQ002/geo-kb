@@ -195,9 +195,13 @@ export default function UniverSheet({ fileUrl }: { fileUrl: string }) {
         }
       } catch (err) {
         console.error('Univer init failed:', err);
-        // 显示错误信息
+        // 显示错误信息（使用 textContent 避免 XSS）
         if (containerRef.current && mounted) {
-          containerRef.current.innerHTML = `<div style="padding:40px;text-align:center;color:#dc2626;font-size:14px;">表格渲染失败: ${err instanceof Error ? err.message : String(err)}</div>`;
+          containerRef.current.innerHTML = '';
+          const errorDiv = document.createElement('div');
+          errorDiv.style.cssText = 'padding:40px;text-align:center;color:#dc2626;font-size:14px;';
+          errorDiv.textContent = `表格渲染失败: ${err instanceof Error ? err.message : String(err)}`;
+          containerRef.current.appendChild(errorDiv);
         }
       }
     }

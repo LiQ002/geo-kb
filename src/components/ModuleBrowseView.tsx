@@ -12,6 +12,13 @@ const MODULE_THEME: Record<string, { color: string; bg: string; icon: string }> 
   sales:     { color: '#0891b2', bg: '#ecfeff', icon: '💬' },
   cases:     { color: '#ca8a04', bg: '#fffbeb', icon: '📊' },
   marketing: { color: '#dc2626', bg: '#fef2f2', icon: '📢' },
+  // 出海GEO
+  overseas_industry_access: { color: '#7c3aed', bg: '#faf5ff', icon: '🌐' },
+  overseas_pricing:         { color: '#7c3aed', bg: '#faf5ff', icon: '💰' },
+  overseas_product:         { color: '#7c3aed', bg: '#faf5ff', icon: '📦' },
+  overseas_service:         { color: '#7c3aed', bg: '#faf5ff', icon: '📋' },
+  overseas_cases:           { color: '#7c3aed', bg: '#faf5ff', icon: '📊' },
+  overseas_marketing:       { color: '#7c3aed', bg: '#faf5ff', icon: '📢' },
 };
 
 interface Props {

@@ -4,6 +4,7 @@ from pathlib import Path
 from enum import Enum
 
 class Module(str, Enum):
+    # 国内GEO
     INDUSTRY = "industry_access"
     PRICING = "pricing"
     PRODUCT = "product"
@@ -11,12 +12,20 @@ class Module(str, Enum):
     SALES = "sales"
     CASES = "cases"
     MARKETING = "marketing"
+    # 出海GEO（前缀 overseas_）
+    OVERSEAS_INDUSTRY = "overseas_industry_access"
+    OVERSEAS_PRICING = "overseas_pricing"
+    OVERSEAS_PRODUCT = "overseas_product"
+    OVERSEAS_SERVICE = "overseas_service"
+    OVERSEAS_DIAGNOSIS = "overseas_diagnosis"
+    OVERSEAS_CASES = "overseas_cases"
+    OVERSEAS_MARKETING = "overseas_marketing"
 
 BASE_DIR = Path(__file__).parent.parent
 UPLOAD_DIR = BASE_DIR / "uploads"
 DATA_DIR = BASE_DIR / "data"
 IMAGES_DIR = DATA_DIR / "images"   # #6 内嵌图片提取存储目录
-DIST_DIR = BASE_DIR.parent / "dist"
+DIST_DIR = BASE_DIR / "dist"
 LLM_CONFIG_FILE = BASE_DIR / "llm_config.json"
 
 UPLOAD_DIR.mkdir(exist_ok=True)
@@ -104,6 +113,7 @@ def save_llm_config(config: dict) -> dict:
 
 
 MODULE_LABELS = {
+    # 国内GEO
     Module.INDUSTRY: "行业准入",
     Module.PRICING: "产品报价",
     Module.PRODUCT: "产品介绍",
@@ -111,4 +121,30 @@ MODULE_LABELS = {
     Module.SALES: "销售话术",
     Module.CASES: "成功案例",
     Module.MARKETING: "外宣素材",
+    # 出海GEO
+    Module.OVERSEAS_INDUSTRY: "行业准入",
+    Module.OVERSEAS_PRICING: "产品报价",
+    Module.OVERSEAS_PRODUCT: "产品介绍",
+    Module.OVERSEAS_SERVICE: "服务流程",
+    Module.OVERSEAS_DIAGNOSIS: "售前诊断",
+    Module.OVERSEAS_CASES: "成功案例",
+    Module.OVERSEAS_MARKETING: "外宣素材",
+}
+
+# 模块所属的 geo_scope（domestic / overseas）
+MODULE_GEO_SCOPE = {
+    Module.INDUSTRY: "domestic",
+    Module.PRICING: "domestic",
+    Module.PRODUCT: "domestic",
+    Module.SERVICE: "domestic",
+    Module.SALES: "domestic",
+    Module.CASES: "domestic",
+    Module.MARKETING: "domestic",
+    Module.OVERSEAS_INDUSTRY: "overseas",
+    Module.OVERSEAS_PRICING: "overseas",
+    Module.OVERSEAS_PRODUCT: "overseas",
+    Module.OVERSEAS_SERVICE: "overseas",
+    Module.OVERSEAS_DIAGNOSIS: "overseas",
+    Module.OVERSEAS_CASES: "overseas",
+    Module.OVERSEAS_MARKETING: "overseas",
 }

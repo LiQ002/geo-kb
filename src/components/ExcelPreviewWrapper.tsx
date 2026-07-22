@@ -65,6 +65,7 @@ function SheetView({ sheet, sheetIndex }: { sheet: DocContentSheet; sheetIndex: 
   const rows = sheet.rows || [];
   const mergedRanges = (Array.isArray(sheet.merged_cells) ? sheet.merged_cells : []) as MergedRange[];
   const cellInfo = sheet.cell_info || {};
+  const colWidths = sheet.col_widths || [];
 
   const spanMap = buildSpanMap(mergedRanges);
   const maxCol = sheet.col_count || (rows.length > 0 ? Math.max(...rows.map(r => r.length)) : 0);
@@ -100,10 +101,17 @@ function SheetView({ sheet, sheetIndex }: { sheet: DocContentSheet; sheetIndex: 
         <table style={{
           borderCollapse: 'collapse',
           fontSize: 12,
-          // tableLayout: 'auto' — 让浏览器自动计算列宽
-          tableLayout: 'auto',
-          width: '100%',
+          tableLayout: 'fixed',
+          width: 'max-content',
+          minWidth: '100%',
         }}>
+          <colgroup>
+            {Array.from({ length: maxCol }, (_, ci) => (
+              <col key={ci} style={{
+                width: colWidths[ci] ? `${colWidths[ci]}px` : '80px',
+              }} />
+            ))}
+          </colgroup>
           <tbody>
             {Array.from({ length: maxRow }, (_, ri) => {
               const row = rows[ri] || [];

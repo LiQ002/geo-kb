@@ -337,23 +337,53 @@ def _pdf_to_blocks(doc_content: dict) -> list[dict]:
 
 
 def _docx_to_blocks(doc_content: dict) -> list[dict]:
-    """DOCX → blocks（保留 runs 富文本信息，字号启发式识别标题层级）"""
+    """DOCX → blocks（按文档原始顺序穿插图文表格，保留 runs 富文本，字号启发式标题）"""
     blocks: list[dict] = []
     pages = doc_content.get("pages", [])
     if not pages:
         return blocks
 
     page0 = pages[0]
+    paragraphs = page0.get("paragraphs", [])
+    tables = page0.get("tables", [])
+    body_order = page0.get("body_order", [])
 
-    # 先扫描一遍所有段落的字号，建立字号分布，用于启发式标题判定
+    # 如果没有 body_order（旧格式兼容），退回到原逻辑：先段落再表格最后图片
+    if not body_order:
+        # 先扫描字号分布
+        all_sizes = []
+        for p in paragraphs:
+            for r in p.get("runs", []):
+                sz = r.get("size")
+                if sz:
+                    all_sizes.append(sz)
+        from collections import Counter
+        if all_sizes:
+            size_counts = Counter(all_sizes)
+            max_count = max(size_counts.values())
+            body_size = min(s for s, c in size_counts.items() if c == max_count)
+        else:
+            body_size = 11.0
+
+        for p in paragraphs:
+            text = p.get("text", "").strip()
+            if not text:
+                continue
+            blocks.append(_make_docx_block(p, body_size))
+        for table in tables:
+            blocks.append({"type": "table", "data": [[{"val": c} for c in row] for row in table]})
+        for img_info in page0.get("images", []):
+            blocks.append({"type": "image", "note": "内嵌图片"})
+        return blocks
+
+    # --- 有 body_order：按原始顺序穿插 ---
+    # 先扫描字号分布
     all_sizes = []
-    for p in page0.get("paragraphs", []):
-        runs = p.get("runs", [])
-        for r in runs:
+    for p in paragraphs:
+        for r in p.get("runs", []):
             sz = r.get("size")
             if sz:
                 all_sizes.append(sz)
-    # 正文字号 = 出现次数最多的字号（平局取最小值，避免把标题字号误判为正文）
     from collections import Counter
     if all_sizes:
         size_counts = Counter(all_sizes)
@@ -362,80 +392,77 @@ def _docx_to_blocks(doc_content: dict) -> list[dict]:
     else:
         body_size = 11.0
 
-    for p in page0.get("paragraphs", []):
-        text = p.get("text", "").strip()
-        if not text:
-            continue
-        style = p.get("style", "Normal")
-        runs = p.get("runs", [])
-        # 构建 rich text runs 供前端渲染
-        rich_runs = []
-        max_run_size = 0
-        is_all_bold = True
-        for r in runs:
-            rt = r.get("text", "")
-            if not rt:
-                continue
-            ri = {"t": rt}
-            if r.get("bold"):
-                ri["b"] = True
-            else:
-                is_all_bold = False
-            if r.get("italic"):
-                ri["i"] = True
-            if r.get("underline"):
-                ri["u"] = True
-            if r.get("color"):
-                ri["c"] = str(r["color"])
-            if r.get("size"):
-                ri["s"] = r["size"]
-                if r["size"] > max_run_size:
-                    max_run_size = r["size"]
-            if r.get("href"):
-                ri["href"] = r["href"]
-            rich_runs.append(ri)
-
-        # 判定标题层级：
-        # 1) 样式名匹配（python-docx 的 Heading 1/2/3）
-        # 2) 启发式：字号 ≥ body_size+10 且加粗 → heading1
-        #            字号 ≥ body_size+6 且加粗 → heading2
-        #            字号 ≥ body_size+3 且加粗 → heading3
-        is_heading = False
-        if "Heading 1" in style or "标题 1" in style:
-            blocks.append({"type": "heading1", "text": text, "runs": rich_runs})
-            is_heading = True
-        elif "Heading 2" in style or "标题 2" in style:
-            blocks.append({"type": "heading2", "text": text, "runs": rich_runs})
-            is_heading = True
-        elif "Heading 3" in style or "标题 3" in style:
-            blocks.append({"type": "heading3", "text": text, "runs": rich_runs})
-            is_heading = True
-        elif "Heading" in style or "Title" in style or "标题" in style:
-            blocks.append({"type": "heading2", "text": text, "runs": rich_runs})
-            is_heading = True
-        elif "List" in style or "列表" in style:
-            blocks.append({"type": "list", "items": [text], "list_type": "ul", "runs_items": [rich_runs]})
-            is_heading = True
-
-        if not is_heading:
-            # 启发式：根据字号和加粗判断标题
-            if max_run_size >= body_size + 10 and is_all_bold:
-                blocks.append({"type": "heading1", "text": text, "runs": rich_runs})
-            elif max_run_size >= body_size + 6 and is_all_bold:
-                blocks.append({"type": "heading2", "text": text, "runs": rich_runs})
-            elif max_run_size >= body_size + 3 and is_all_bold:
-                blocks.append({"type": "heading3", "text": text, "runs": rich_runs})
-            else:
-                blocks.append({"type": "paragraph", "text": text, "runs": rich_runs})
-
-    for table in page0.get("tables", []):
-        blocks.append({"type": "table", "data": [[{"val": c} for c in row] for row in table]})
-
-    # 每张图片作为独立 image block（src 由 _enrich_blocks_with_images 注入）
-    for img_info in page0.get("images", []):
-        blocks.append({"type": "image", "note": "内嵌图片"})
+    for item in body_order:
+        item_type = item.get("type")
+        if item_type == "paragraph":
+            pidx = item.get("para_idx", 0)
+            if pidx < len(paragraphs):
+                p = paragraphs[pidx]
+                text = p.get("text", "").strip()
+                if text:
+                    blocks.append(_make_docx_block(p, body_size))
+        elif item_type == "table":
+            tidx = item.get("table_idx", 0)
+            if tidx < len(tables):
+                table = tables[tidx]
+                blocks.append({"type": "table", "data": [[{"val": c} for c in row] for row in table]})
+        elif item_type == "image":
+            blocks.append({"type": "image", "note": "内嵌图片", "rel_id": item.get("rel_id", "")})
 
     return blocks
+
+
+def _make_docx_block(p: dict, body_size: float) -> dict:
+    """将一个 DOCX 段落转换为 block（标题判定 + 富文本 runs）"""
+    text = p.get("text", "").strip()
+    style = p.get("style", "Normal")
+    runs = p.get("runs", [])
+
+    rich_runs = []
+    max_run_size = 0
+    is_all_bold = True
+    for r in runs:
+        rt = r.get("text", "")
+        if not rt:
+            continue
+        ri = {"t": rt}
+        if r.get("bold"):
+            ri["b"] = True
+        else:
+            is_all_bold = False
+        if r.get("italic"):
+            ri["i"] = True
+        if r.get("underline"):
+            ri["u"] = True
+        if r.get("color"):
+            ri["c"] = str(r["color"])
+        if r.get("size"):
+            ri["s"] = r["size"]
+            if r["size"] > max_run_size:
+                max_run_size = r["size"]
+        if r.get("href"):
+            ri["href"] = r["href"]
+        rich_runs.append(ri)
+
+    if "Heading 1" in style or "标题 1" in style:
+        return {"type": "heading1", "text": text, "runs": rich_runs}
+    elif "Heading 2" in style or "标题 2" in style:
+        return {"type": "heading2", "text": text, "runs": rich_runs}
+    elif "Heading 3" in style or "标题 3" in style:
+        return {"type": "heading3", "text": text, "runs": rich_runs}
+    elif "Heading" in style or "Title" in style or "标题" in style:
+        return {"type": "heading2", "text": text, "runs": rich_runs}
+    elif "List" in style or "列表" in style:
+        return {"type": "list", "items": [text], "list_type": "ul", "runs_items": [rich_runs]}
+
+    if max_run_size >= body_size + 10 and is_all_bold:
+        return {"type": "heading1", "text": text, "runs": rich_runs}
+    elif max_run_size >= body_size + 6 and is_all_bold:
+        return {"type": "heading2", "text": text, "runs": rich_runs}
+    elif max_run_size >= body_size + 3 and is_all_bold:
+        return {"type": "heading3", "text": text, "runs": rich_runs}
+    else:
+        return {"type": "paragraph", "text": text, "runs": rich_runs}
 
 
 def _pptx_to_blocks(doc_content: dict) -> list[dict]:

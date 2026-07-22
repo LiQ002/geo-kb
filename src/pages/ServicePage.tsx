@@ -87,7 +87,7 @@ export default function ServicePage() {
           </div>
         </div>
       ) : (
-        <div style={{ flex: 1, overflow: 'hidden' }}>
+        <div style={{ flex: 1, overflow: 'auto' }}>
           <ModuleBrowseView module={MODULE} />
         </div>
       )}

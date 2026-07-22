@@ -1,268 +1,311 @@
-# GEO 知识库系统（geo-kb-v2）
+# GEO 知识库系统
 
-> 基于 RAG 架构的企业级知识库系统 — 向量检索 + LLM 智能问答 + 多格式文档管理
+企业级 GEO（Generative Engine Optimization）知识库与销售辅助系统。
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
+## 技术栈
 
----
+| 层级 | 技术 | 版本 |
+|------|------|------|
+| 前端框架 | React 19 + TypeScript | React 19, TS 5.6 |
+| 构建工具 | Vite 6 | 6.x |
+| UI 样式 | Tailwind CSS + 内联样式 | Tailwind 3 |
+| Excel 预览 | react-preview-excel + xlsx | - |
+| 后端框架 | FastAPI (Python) | 0.115.6 |
+| ASGI 服务器 | Uvicorn | 0.34.0 |
+| 向量数据库 | ChromaDB | 0.6.3 |
+| Embedding 模型 | BAAI/bge-large-zh-v1.5 (本地) | sentence-transformers 3.3.1 |
+| LLM 接口 | OpenAI 兼容格式 (DeepSeek/通义千问/KIMI等) | httpx |
+| 文档解析 | pdfplumber, python-docx, openpyxl, python-pptx | - |
+| 认证 | HMAC-SHA256 签名令牌 + HttpOnly Cookie | - |
 
-## 📋 项目简介
-
-GEO 知识库是一套面向企业内部使用的智能知识管理系统，核心能力：
-
-- **AI 智能问答**：输入问题 → 自动向量检索 → LLM 生成精准回答（带引用来源）
-- **多格式文档管理**：支持 Excel/Word/PDF/PPT/Markdown/TXT/图片等格式上传
-- **向量检索引擎**：基于 ChromaDB + bge-large-zh 向量模型，语义级匹配
-- **模块化知识库**：7 大业务模块（行业准入 / 产品报价 / 产品介绍 / 服务流程 / 销售话术 / 成功案例 / 外宣素材）
-- **原生文档预览**：全屏 iframe 渲染原始文件，零格式丢失
-- **Excel 行级编辑**：支持单元格编辑、行增删复制、重新向量化
-- **降级保障**：LLM 不可用时自动切换纯代码规则引擎
-
-## 🏗️ 技术架构
-
-```
-┌─────────────────────────────────────────────┐
-│              前端 (React + Vite + TS)         │
-│   · 模块浏览 · AI 检索 · 文档预览 · 管理后台  │
-└──────────────────┬──────────────────────────┘
-                   │ HTTP API
-┌──────────────────▼──────────────────────────┐
-│           后端 (FastAPI + Python)             │
-│  · 文档解析 · 向量检索 · LLM 生成 · 管理接口  │
-└──────┬──────────────┬───────────────────────┘
-       │              │
-┌──────▼──────┐  ┌───▼──────────┐
-│  ChromaDB   │  │  LLM API     │
-│  (向量库)   │  │ (DeepSeek等) │
-└─────────────┘  └──────────────┘
-```
-
-| 层 | 技术栈 |
-|---|---|
-| **前端** | React 18 + TypeScript + Vite + Tailwind CSS |
-| **后端** | FastAPI + Python 3.12 + Uvicorn |
-| **向量库** | ChromaDB（本地持久化） |
-| **Embedding** | bge-large-zh-v1.5（1024 维，本地运行） |
-| **LLM** | OpenAI 兼容 API（DeepSeek / 通义千问 / 智谱 / 豆包等 8 家服务商） |
-| **文档解析** | openpyxl / python-docx / pdfplumber / python-pptx |
-
-## 📁 项目结构
+## 项目结构
 
 ```
 geo-kb-v2/
-├── backend_app/              # 后端 Python 应用
-│   ├── main.py               # FastAPI 入口 + 静态文件服务
-│   ├── config.py             # 配置管理（模块、路径、LLM 预设）
-│   ├── models.py             # 数据模型（Chunk, SearchResult）
-│   ├── document_parser.py    # 多格式文档解析器
-│   ├── blocks_converter.py   # 统一 blocks 转换 + 特征统计 + LLM 模板决策
-│   ├── image_extractor.py    # 内嵌图片提取（Excel/DOCX/PDF/PPTX）
-│   ├── vector_store.py       # ChromaDB 向量存储 + 检索
-│   ├── rag_engine.py         # RAG 引擎（检索 + LLM 生成 + 降级保障）
-│   └── routers/
-│       ├── admin.py          # 管理后台 API（上传/编辑/向量管理）
-│       └── chat.py           # AI 问答 API
-├── src/                      # 前端 React 应用
-│   ├── App.tsx               # 主入口（Tab 导航 + AI 搜索栏）
-│   ├── api.ts                # API 调用层 + 类型定义
-│   ├── components/
-│   │   ├── ModuleBrowseView.tsx  # 模块文档列表
-│   │   ├── DocDetailPage.tsx     # 文档全屏详情页
-│   │   ├── BlocksRenderer.tsx    # 统一 blocks 渲染引擎
-│   │   ├── NativePreview.tsx     # 原生预览组件
-│   │   └── MetaTagRenderer.tsx   # 元标记渲染（URL/图片）
-│   └── pages/
-│       ├── IndustryPage.tsx     # 行业准入（结构化表格）
-│       ├── PricingPage.tsx     # 产品报价（9 版本对比矩阵）
-│       ├── ProductPage.tsx     # 产品介绍
-│       ├── ServicePage.tsx     # 服务流程
-│       ├── ScriptsPage.tsx     # 销售话术
-│       ├── CasesPage.tsx       # 成功案例
-│       ├── MarketingPage.tsx   # 外宣素材
-│       └── AdminPage.tsx       # 管理后台
-├── data/                     # 运行时数据（不入库）
-│   ├── chromadb/             #   向量数据库
-│   ├── cache/                #   MD5 缓存
-│   └── images/               #   提取出的内嵌图片
-├── uploads/                  # 上传文件（不入库）
-├── DESIGN_DOC.md             # 详细设计文档
-├── ARCHITECTURE.md           # 架构文档
-├── backend-requirements.txt  # Python 依赖
-├── package.json              # Node 依赖
-└── vite.config.ts            # Vite 配置
+├── src/                        # 前端源码
+│   ├── App.tsx                 # 主应用（导航栏、路由、认证流程）
+│   ├── api.ts                  # API 请求层
+│   ├── pages/                  # 页面组件
+│   │   ├── PricingPage.tsx     # 产品报价（功能对比表）
+│   │   ├── ProductPage.tsx     # 产品介绍
+│   │   ├── IndustryPage.tsx    # 行业准入
+│   │   ├── ServicePage.tsx     # 服务流程
+│   │   ├── CasesPage.tsx       # 成功案例
+│   │   ├── MarketingPage.tsx   # 外宣素材
+│   │   ├── ScriptsPage.tsx     # 销售培训资料
+│   │   ├── AdminPage.tsx       # 管理后台
+│   │   ├── AdminLoginPage.tsx  # 管理后台登录页
+│   │   ├── OverseasPage.tsx          # 出海GEO通用模块页
+│   │   ├── OverseasIndustryPage.tsx  # 出海行业准入（信息展示）
+│   │   ├── OverseasCasesPage.tsx     # 出海成功案例（外部链接）
+│   │   └── OverseasDiagnosisPage.tsx # 出海售前诊断
+│   └── components/             # 通用组件
+│       ├── ModuleBrowseView.tsx    # 文档浏览视图
+│       ├── DocDetailPage.tsx       # 文档详情页
+│       ├── NativePreview.tsx       # 文件预览
+│       └── UniverSheet.tsx         # Excel 表格组件
+├── backend_app/                # 后端源码
+│   ├── main.py                 # FastAPI 主应用（CORS、SPA、全局异常处理）
+│   ├── config.py               # 配置（路径、模块枚举、LLM 提供商）
+│   ├── auth.py                 # 认证模块（令牌签发/验证、密码管理）
+│   ├── vector_store.py         # 向量存储（ChromaDB + Embedding）
+│   ├── rag_engine.py           # RAG 引擎（检索 + LLM 生成）
+│   ├── parsers/                # 文档解析器
+│   │   ├── pdf_parser.py
+│   │   ├── docx_parser.py
+│   │   ├── xlsx_parser.py
+│   │   ├── pptx_parser.py
+│   │   └── image_extractor.py
+│   └── routers/                # API 路由
+│       ├── admin.py            # 管理后台 API（上传/删除/文档管理）
+│       ├── search.py           # 搜索 API（RAG 问答/模块浏览）
+│       └── auth.py             # 认证 API（登录/验证/改密码）
+├── data/                       # 运行时数据（不入 Git）
+│   ├── chromadb/               # 向量数据库
+│   ├── cache/                  # 文档解析缓存
+│   ├── images/                 # 提取的内嵌图片
+│   ├── doc_meta.json           # 文档元数据
+│   └── auth_passwords.json     # 密码哈希（修改密码后生成）
+├── uploads/                    # 上传文件（不入 Git）
+├── dist/                       # 前端构建输出（不入 Git）
+├── .env.example                # 环境变量模板
+├── .gitignore
+├── vite.config.ts              # Vite 配置
+├── tsconfig.json
+├── package.json
+├── backend-requirements.txt    # Python 依赖
+└── README.md
 ```
 
-## 🚀 快速开始
+## 功能模块
+
+### 国内 GEO
+- **行业准入** — 行业是否能做 GEO 的准入判断资料
+- **产品报价** — 套餐价格、功能对比明细表（Excel 解析展示）
+- **产品介绍** — 产品功能说明文档
+- **服务流程** — SOP 标准交付流程
+- **成功案例** — 行业案例展示
+- **外宣素材** — 宣传文案和推广素材
+
+### 出海 GEO
+- **行业准入** — 准入规则信息展示（标准 GEO vs 品牌 GEO）
+- **产品报价 / 产品介绍 / 服务流程** — 文档浏览
+- **售前诊断** — 外部 AI 工具嵌入
+- **成功案例** — 外部案例系统链接引导
+- **外宣素材** — 出海推广素材
+
+### 销售培训
+- **销售话术** — 完整销售知识库（10 个部分，支持 AI 问答）
+
+### 管理后台
+- **文档管理** — 上传/删除文档，按模块分类
+- **向量管理** — 查看向量库状态
+- **LLM 配置** — 配置 AI 模型提供商和 API Key
+- **系统设置** — 修改管理后台密码
+- **数据仪表盘** — 系统整体状态概览
+
+## 快速开始
 
 ### 1. 环境要求
 
-- **Python** 3.10+（推荐 3.12）
-- **Node.js** 18+（推荐 22）
-- **npm** 或 **pnpm**
+- Node.js >= 18
+- Python >= 3.10
+- 推荐使用虚拟环境（venv/conda）
 
-### 2. 后端启动
-
-```bash
-# 安装 Python 依赖
-pip install -r backend-requirements.txt
-
-# 启动后端（端口 8092）
-cd backend_app
-python -m uvicorn main:app --host 0.0.0.0 --port 8092 --reload
-```
-
-首次启动会自动下载 bge-large-zh-v1.5 嵌入模型（约 1.2GB），需耐心等待。
-
-### 3. 前端启动
+### 2. 前端开发
 
 ```bash
-# 安装 Node 依赖
+# 安装依赖
 npm install
 
-# 启动开发服务器（端口 5174）
+# 开发模式启动（默认端口 5173，支持局域网访问）
 npm run dev
+
+# 生产构建
+npm run build
+
+# 预览生产构建
+npm run preview
 ```
 
-### 4. 配置 LLM
+### 3. 后端开发
 
-访问 `http://localhost:5174`，点击右上角「管理后台」→「LLM 配置」，选择服务商并填写 API Key。
+```bash
+# 安装 Python 依赖（建议在虚拟环境中）
+pip install -r backend-requirements.txt
 
-支持的 LLM 服务商：
+# 启动后端（默认端口 8000）
+python -m uvicorn backend_app.main:app --host 0.0.0.0 --port 8000 --reload
+```
 
-| 服务商 | 默认 base_url |
-|---|---|
-| DeepSeek | https://api.deepseek.com/v1 |
-| 通义千问 | https://dashscope.aliyuncs.com/compatible-mode/v1 |
-| 智谱 AI | https://open.bigmodel.cn/api/paas/v4 |
-| 豆包 | https://ark.cn-beijing.volces.com/api/v3 |
-| 百川 | https://api.baichuan-ai.com/v1 |
-| Moonshot | https://api.moonshot.cn/v1 |
-| 零一万物 | https://api.lingyiwanwu.com/v1 |
-| 自定义 | 任意 OpenAI 兼容 API |
+### 4. 环境变量配置
 
-### 5. 上传文档
+```bash
+# 复制环境变量模板
+cp .env.example .env
 
-在管理后台上传文件，系统自动解析、向量化、入库。
+# 编辑 .env 文件，设置以下关键项：
+# - GEO_ADMIN_JWT_SECRET     # JWT 密钥（生产环境必须固定）
+# - GEO_ADMIN_PASSWORD_HASH   # 管理后台密码哈希
+# - GEO_CORS_ORIGINS          # 允许的前端来源
+```
 
-## 📸 项目场景
+### 5. 访问系统
 
-### 产品报价
-![产品报价](docs/screenshots/01-pricing.png)
+- **知识库前端**：`http://localhost:5173`
+- **管理后台**：`http://localhost:5173/#admin`
+- **API 文档**：`http://localhost:8000/docs`
+- **健康检查**：`http://localhost:8000/api/health`
 
-### 行业准入
-![行业准入](docs/screenshots/02-industry-access.png)
+管理后台默认密码：`admin123`（部署后请立即修改）
 
-### 管理后台
-![管理后台](docs/screenshots/03-admin-dashboard.png)
+## 生产环境部署
 
-## 📖 核心功能
+### 方式一：前后端一体部署（推荐）
 
-### AI 智能问答
+```bash
+# 1. 构建前端
+npm run build
+# 输出到 dist/ 目录
 
-输入问题 → 系统从知识库中语义检索相关片段 → LLM 生成结构化回答，附带引用来源和相似度评分。
+# 2. 后端自动服务前端静态文件
+# config.py 中 DIST_DIR = BASE_DIR / "dist"
+# FastAPI main.py 会自动挂载 dist/ 目录并做 SPA fallback
 
-### 多格式文档管理
+# 3. 启动后端（同时服务 API + 前端）
+pip install -r backend-requirements.txt
+python -m uvicorn backend_app.main:app --host 0.0.0.0 --port 8000
 
-| 格式 | 向量化 | 原生预览 | 编辑 |
-|---|---|---|---|
-| Excel (.xlsx) | ✅ 按 Sheet 分块 | ✅ iframe | ✅ 行级增删改 |
-| Word (.docx) | ✅ 段落+表格 | ✅ 下载 | — |
-| PDF | 仅预览 | ✅ iframe | — |
-| PPT | 仅预览 | ✅ 下载 | — |
-| Markdown | ✅ 全文 | ✅ iframe | ✅ 文本编辑 |
-| TXT/CSV | ✅ 全文 | ✅ iframe | ✅ 文本编辑 |
-| 图片 | OCR | ✅ img | — |
+# 4. 访问 http://your-server:8000 即可
+#    管理后台: http://your-server:8000/#admin
+```
 
-### 统一 Blocks 渲染引擎
+### 方式二：前后端分离部署
 
-所有格式统一转换为 `blocks` 数组结构：
-- heading1 / heading2 / heading3
-- paragraph / list / table / image / divider
+```bash
+# 前端
+npm run build
+# 将 dist/ 部署到 Nginx/CDN
+# Nginx 配置 /api 反向代理到后端
 
-一套渲染逻辑适配所有文件格式，新增格式只需写解析器。
+# 后端
+pip install -r backend-requirements.txt
+python -m uvicorn backend_app.main:app --host 0.0.0.0 --port 8000
+```
 
-### 特征统计 + LLM 模板决策
+**Nginx 配置示例：**
 
-- **规则引擎**：统计 heading/table/image/paragraph 数量，自动匹配模板
-- **LLM 决策**：首次解析调一次 LLM API 选模板，结果缓存（MD5），不重复调用
-- 模板类型：`report` / `gallery` / `article` / `brief` / `qa` / `simple` / `native`
+```nginx
+server {
+    listen 80;
+    server_name geo.example.com;
 
-### 降级保障
+    # 前端静态文件
+    location / {
+        root /path/to/dist;
+        try_files $uri $uri/ /index.html;  # SPA fallback
+    }
 
-| 场景 | 行为 |
-|---|---|
-| LLM 未配置 | 纯代码规则引擎，返回原始检索结果 |
-| LLM API 429/配额耗尽 | 5 分钟冷却窗口，期间走规则引擎 |
-| LLM 超时/网络错误 | 连续失败 3 次后切规则引擎 |
-
-### 内嵌图片提取
-
-- Excel：openpyxl `ws._images` → PNG
-- DOCX：`doc.part.rels` image 类型 → blob
-- PDF：pypdf / pdfplumber → 图片字节
-- 存储到 `data/images/{doc_id}/`，前端可展示缩略图
-
-## 🔧 配置说明
-
-### 后端配置文件（llm_config.json）
-
-```json
-{
-  "provider": "deepseek",
-  "api_key": "sk-xxx",
-  "base_url": "https://api.deepseek.com/v1",
-  "model": "deepseek-chat"
+    # API 反向代理
+    location /api/ {
+        proxy_pass http://127.0.0.1:8000;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Real-IP $remote_addr;
+    }
 }
 ```
 
-> ⚠️ **此文件包含 API Key，已在 .gitignore 中排除，不会上传到 GitHub。**
+### 地址跳转说明
 
-### 环境变量
+前端使用相对路径 `/api` 作为 API 基地址（`src/api.ts` 中 `API_BASE = '/api'`）：
 
-| 变量 | 说明 | 默认值 |
-|---|---|---|
-| `MAX_FILE_SIZE_MB` | 最大上传文件大小 | 50 |
+- **开发环境**：Vite proxy 将 `/api` 转发到 `localhost:8000`
+- **生产一体部署**：前后端同域，`/api` 直接命中后端路由
+- **生产分离部署**：Nginx 将 `/api` 反向代理到后端
 
-## 📊 API 概览
+管理后台入口通过 URL hash 实现：`/#admin`，无需额外路由配置。
 
-| 方法 | 路径 | 说明 |
-|---|---|---|
-| POST | `/api/chat` | AI 智能问答 |
-| POST | `/api/search` | 向量检索 |
-| GET | `/api/modules` | 获取模块列表 |
-| GET | `/api/modules/{module}/stats` | 模块统计 |
-| POST | `/api/admin/upload` | 上传文件 |
-| GET | `/api/admin/documents` | 文档列表 |
-| GET | `/api/admin/documents/{id}/content` | 文档内容 |
-| GET | `/api/admin/documents/{id}/file` | 原始文件下载 |
-| PUT | `/api/admin/documents/{id}/revectorize` | 编辑后重新向量化 |
-| DELETE | `/api/admin/documents/{id}` | 删除文档 |
-| GET | `/api/admin/status` | 系统状态 |
-| GET/PUT | `/api/admin/llm-config` | LLM 配置 |
-| POST | `/api/admin/llm-config/test` | 测试 LLM 连接 |
+### 关键环境变量
 
-## 📝 开发说明
+| 变量 | 说明 | 默认值 | 必须修改 |
+|------|------|--------|---------|
+| `GEO_CORS_ORIGINS` | CORS 允许来源 | localhost | 生产环境必须设置 |
+| `GEO_ADMIN_JWT_SECRET` | JWT 签名密钥 | 随机生成 | 生产环境必须固定 |
+| `GEO_ADMIN_PASSWORD_HASH` | 管理后台密码哈希 | admin123 | 生产环境必须修改 |
+| `GEO_EMBEDDING_MODEL` | Embedding 模型路径 | bge-large-zh | 可选 |
+| `GEO_CHUNK_SIZE` | 文档分块大小 | 512 | 可选 |
+| `GEO_TOP_K` | 检索 Top-K | 5 | 可选 |
 
-### 构建前端
+## 安全说明
 
-```bash
-npm run build  # 产出 dist/ 目录
+- 知识库前端完全公开（无需登录即可浏览）
+- 管理后台需要密码登录（HMAC-SHA256 签名令牌 + HttpOnly Cookie）
+- 文件上传有扩展名白名单 + 路径遍历防护
+- 全局异常处理器确保错误返回 JSON 而非泄露内部信息
+- LLM API Key 存储在 `llm_config.json`（已加入 .gitignore）
+- 密码哈希存储在 `data/auth_passwords.json`（已加入 .gitignore）
+
+## API 概览
+
+| 方法 | 路径 | 说明 | 认证 |
+|------|------|------|------|
+| POST | `/api/auth/admin/login` | 管理后台登录 | 无 |
+| GET | `/api/auth/admin/verify` | 验证令牌 | 无 |
+| POST | `/api/auth/admin/change-password` | 修改密码 | Admin |
+| GET | `/api/search` | RAG 问答搜索 | 无 |
+| POST | `/api/chat` | RAG 对话 | 无 |
+| GET | `/api/modules` | 获取模块列表 | 无 |
+| GET | `/api/modules/{module}/documents` | 获取模块文档 | 无 |
+| GET | `/api/admin/documents/{doc_id}/content` | 获取文档内容 | 无 |
+| GET | `/api/admin/modules` | 管理后台-模块列表 | Admin |
+| POST | `/api/admin/upload` | 上传文档 | Admin |
+| DELETE | `/api/admin/documents/{doc_id}` | 删除文档 | Admin |
+| GET | `/api/admin/dashboard` | 仪表盘数据 | Admin |
+| GET | `/api/admin/llm/config` | LLM 配置 | Admin |
+| PUT | `/api/admin/llm/config` | 更新 LLM 配置 | Admin |
+| POST | `/api/admin/llm/test` | 测试 LLM 连接 | Admin |
+| GET | `/api/admin/iframe-urls` | iframe URL 配置 | Admin |
+| PUT | `/api/admin/iframe-urls` | 更新 iframe URL | Admin |
+
+## 技术架构
+
+```
+┌─────────────────────────────────────────────────┐
+│                   浏览器                          │
+│  ┌──────────────┐  ┌──────────────────────────┐ │
+│  │  知识库前端  │  │      管理后台前端         │ │
+│  │  (公开访问)  │  │  (#admin, 需密码登录)     │ │
+│  └──────┬───────┘  └────────┬─────────────────┘ │
+│         │  /api/*           │  /api/admin/*       │
+└─────────┼───────────────────┼────────────────────┘
+          │                   │
+┌─────────▼───────────────────▼────────────────────┐
+│              FastAPI 后端 (端口 8000)              │
+│  ┌─────────┐  ┌──────────┐  ┌─────────────────┐ │
+│  │ auth.py │  │ search   │  │  admin.py       │ │
+│  │ (认证)  │  │ (RAG)   │  │  (文档管理)      │ │
+│  └─────────┘  └────┬─────┘  └────────┬────────┘ │
+│                     │                  │          │
+│  ┌──────────────────▼──────────────────▼──────┐  │
+│  │           向量存储 + 文档解析               │  │
+│  │  ┌──────────┐  ┌──────────┐  ┌─────────┐ │  │
+│  │  │ ChromaDB │  │ Embedding│  │ Parsers │ │  │
+│  │  │ (向量库) │  │ (bge)   │  │ (PDF等) │ │  │
+│  │  └──────────┘  └──────────┘  └─────────┘ │  │
+│  └────────────────────────────────────────────┘  │
+│                                                   │
+│  ┌─────────────────────────────────────────────┐  │
+│  │              LLM API (httpx)                │  │
+│  │  DeepSeek / 通义千问 / KIMI / 豆包 / 文心   │  │
+│  └─────────────────────────────────────────────┘  │
+│                                                   │
+│  ┌─────────────────────────────────────────────┐  │
+│  │           SPA 静态文件服务 (dist/)          │  │
+│  └─────────────────────────────────────────────┘  │
+└───────────────────────────────────────────────────┘
 ```
 
-后端 `main.py` 已配置静态文件服务，构建后直接访问 `http://localhost:8092` 即可。
+## License
 
-### 技术要点
-
-- **openpyxl read_only=False**：True 模式会丢失行数据，必须用 False
-- **cell_info 用字符串 key**：`(row, col)` tuple 不可 JSON 序列化，用 `"row_col"` 字符串
-- **元标记向量化**：`[URL:地址]` `[IMAGE:路径]` 嵌入向量文本，RAG 检索时保留原样输出
-- **MD5 缓存**：`data/cache/{doc_id}_{md5}.json`，同文件不重复解析
-- **PDF/PPT 不向量化**：只做预览，不做文字提取和切分
-
-## 📜 许可证
-
-MIT License
-
-## 🤝 贡献
-
-本项目为内部使用，如需提交问题或建议，请联系开发团队。
+Internal use only. All rights reserved.
